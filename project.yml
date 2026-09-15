@@ -1,0 +1,55 @@
+name: Dulleobang
+options:
+  bundleIdPrefix: kr.ac.cau.dulleobang
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: ko
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Dulleobang:
+    type: application
+    platform: iOS
+    sources:
+      - path: Dulleobang
+        excludes:
+          - "Resources/Viewer/**"
+      - path: Dulleobang/Resources/Viewer
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: kr.ac.cau.dulleobang.app
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Dulleobang/Info.plist
+      properties:
+        CFBundleDisplayName: 둘러방
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIRequiredDeviceCapabilities: [arkit]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSCameraUsageDescription: 매물 공간과 가구를 3D 로 만들기 위해 카메라로 촬영합니다.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+schemes:
+  Dulleobang:
+    build:
+      targets:
+        Dulleobang: all
+    run:
+      config: Debug
+      enableGPUValidationMode: false
+      enableGPUFrameCaptureMode: disabled

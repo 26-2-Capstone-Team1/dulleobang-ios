@@ -1,0 +1,12 @@
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.DS_Store
+Dulleobang/Info.plist
+AuthConfig.local.xcconfig
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.cer
+*.pem
