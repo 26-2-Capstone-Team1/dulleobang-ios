@@ -334,3 +334,333 @@ struct EmptyStateView: View {
 // MARK: - 이미지 · 매물
 
 /// 서버 이미지 (상대 경로도 AssetURL 로 해석). 주어진 프레임을 채우고 잘라낸다.
+struct RemoteImage: View {
+    let uri: String?
+    var placeholderIcon = "photo"
+
+    var body: some View {
+        let url = AssetURL.resolve(uri)
+        Color.clear
+            .overlay {
+                if let url, url.isFileURL {
+                    LocalImage(url: url, placeholderIcon: placeholderIcon)
+                } else {
+                    AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                        default:
+                            ImagePlaceholder(icon: placeholderIcon)
+                        }
+                    }
+                }
+            }
+            .clipped()
+    }
+}
+
+struct ImagePlaceholder: View {
+    let icon: String
+    var body: some View {
+        ZStack {
+            DB.field
+            Image(systemName: icon).font(.title3).foregroundStyle(DB.faint)
+        }
+    }
+}
+
+/// 기기 안의 사진 파일 . 한 번 읽은 사진은 메모리에 캐시한다.
+struct LocalImage: View {
+    let url: URL
+    var placeholderIcon = "photo"
+    @State private var image: UIImage?
+    @State private var loadedURL: URL?
+
+    init(url: URL, placeholderIcon: String = "photo") {
+        self.url = url
+        self.placeholderIcon = placeholderIcon
+        let cached = LocalImageCache.shared.cached(url)
+        _image = State(initialValue: cached)
+        _loadedURL = State(initialValue: cached == nil ? nil : url)
+    }
+
+    var body: some View {
+        ZStack {
+            if let image, loadedURL == url {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                ImagePlaceholder(icon: placeholderIcon)
+            }
+        }
+        .task(id: url) {
+            guard loadedURL != url else { return }
+            let img = await LocalImageCache.shared.load(url)
+            image = img
+            loadedURL = url
+        }
+    }
+}
+
+final class LocalImageCache {
+    static let shared = LocalImageCache()
+    private let cache = NSCache<NSURL, UIImage>()
+
+    init() { cache.countLimit = 120 }
+
+    func cached(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+
+    func load(_ url: URL) async -> UIImage? {
+        if let img = cached(url) { return img }
+        let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: url), let img = UIImage(data: data) else { return nil }
+            return img.preparingForDisplay() ?? img             // 디코딩을 백그라운드에서 끝내 둔다
+        }.value
+        if let img { cache.setObject(img, forKey: url as NSURL) }
+        return img
+    }
+}
+
+/// 3D 공간이 준비된 매물 표시
+struct ThreeDBadge: View {
+    var body: some View {
+        Text("3D")
+            .font(.system(size: 10, weight: .heavy))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(DB.purple, in: Capsule())
+    }
+}
+
+/// 중개사 인증을 받은 사람이 올린 매물 표시 (집주인이 직접 올린 매물에는 붙지 않는다)
+struct VerifiedBrokerBadge: View {
+    var compact = false
+    var body: some View {
+        if compact {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.white, DB.purple)
+                .padding(3)
+                .background(Color.white, in: Circle())
+                .accessibilityLabel("인증 중개사")
+        } else {
+            Label("인증 중개사", systemImage: "checkmark.seal.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(DB.purple)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(DB.purpleSoft, in: Capsule())
+        }
+    }
+}
+
+/// 관심 매물 하트. framed = 상세 화면 하단의 네모 버튼
+struct HeartButton: View {
+    let listingId: String
+    var size: CGFloat = 22
+    var framed = false
+    @EnvironmentObject private var session: Session
+
+    var body: some View {
+        let on = session.isFavorite(listingId)
+        Button {
+            Task { await session.toggleFavorite(listingId) }
+        } label: {
+            Image(systemName: on ? "heart.fill" : "heart")
+                .font(.system(size: size))
+                .foregroundStyle(DB.danger)
+                .frame(width: framed ? 54 : 36, height: framed ? 54 : 36)
+                .background {
+                    if framed {
+                        RoundedRectangle(cornerRadius: 14).fill(Color.white)
+                        RoundedRectangle(cornerRadius: 14).stroke(DB.line)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "관심 매물 해제" : "관심 매물 추가")
+    }
+}
+
+/// 홈 3열 격자 카드: 사진 · "월세 1000/57" · "원룸" · "4층, 관리비 6만"
+struct ListingCard: View {
+    let listing: Listing
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            RemoteImage(uri: listing.coverUri, placeholderIcon: "house")
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .topLeading) {
+                    if listing.isSpaceReady { ThreeDBadge().padding(5) }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if listing.agent?.isVerified == true { VerifiedBrokerBadge(compact: true).padding(4) }
+                }
+                .padding(.bottom, 5)
+            Text(Fmt.price(listing)).font(.footnote.weight(.bold)).foregroundStyle(DB.ink).lineLimit(1)
+            Text(Fmt.roomType(listing.roomType).ifEmpty(" ")).font(.caption).foregroundStyle(DB.ink).lineLimit(1)
+            Text(Fmt.cardDetail(listing)).font(.caption2).foregroundStyle(DB.sub).lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// 목록 행 (지도 시트 · 관심 매물 · 검색 결과): 사진 · "500/31" · "원룸" · "3층, 관리비 5만" · ♡
+struct ListingRow: View {
+    let listing: Listing
+    var body: some View {
+        HStack(spacing: 12) {
+            NavigationLink(value: AppRoute.listing(listing.listingId)) {
+                HStack(spacing: 14) {
+                    RemoteImage(uri: listing.coverUri, placeholderIcon: "house")
+                        .frame(width: 72, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(alignment: .topLeading) {
+                            if listing.isSpaceReady { ThreeDBadge().padding(4) }
+                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Fmt.priceShort(listing)).font(.headline.weight(.bold)).foregroundStyle(DB.ink)
+                        HStack(spacing: 6) {
+                            Text([Fmt.dealLabel(listing), Fmt.roomType(listing.roomType)].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption.weight(.medium)).foregroundStyle(DB.ink)
+                            if listing.agent?.isVerified == true { VerifiedBrokerBadge() }
+                        }
+                        Text(Fmt.cardDetail(listing)).font(.caption).foregroundStyle(DB.sub).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            HeartButton(listingId: listing.listingId)
+        }
+    }
+}
+
+/// 3D 처리 상태 배지
+struct StatusBadge: View {
+    let status: String?
+    var body: some View {
+        let style: (text: String, color: Color) = {
+            switch status ?? "NONE" {
+            case "COMPLETED": return ("3D 준비됨", Color.green)
+            case "QUEUED", "RUNNING": return ("3D 생성 중", Color.orange)
+            case "FAILED": return ("3D 실패", Color.red)
+            default: return ("사진만", Color.gray)
+            }
+        }()
+        Text(style.text).font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(style.color.opacity(0.15), in: Capsule())
+            .foregroundStyle(style.color)
+    }
+}
+
+// MARK: - 줄바꿈 배치
+
+/// 칩·태그를 폭에 맞춰 줄바꿈하며 배치
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            widest = max(widest, x + size.width)
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += lineHeight + lineSpacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+/// FlowLayout 을 뷰처럼 쓰기 위한 래퍼: `FlowStack { Chip(...); Chip(...) }`
+struct FlowStack<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let layout = FlowLayout(spacing: spacing, lineSpacing: spacing)
+        layout { content }
+    }
+}
+
+// MARK: - 알림
+
+struct ToastView: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.78), in: Capsule())
+            .padding(.top, 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+extension View {
+    /// `@State var error: String?` 를 알림으로 보여준다
+    func errorAlert(_ error: Binding<String?>) -> some View {
+        alert("문제가 발생했습니다", isPresented: Binding(get: { error.wrappedValue != nil },
+                                                  set: { if !$0 { error.wrappedValue = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(error.wrappedValue ?? "")
+        }
+    }
+}
+
+extension Error {
+    var isCancellation: Bool {
+        if self is CancellationError { return true }
+        if let u = self as? URLError, u.code == .cancelled { return true }
+        return false
+    }
+
+    var userMessage: String {
+        if let api = self as? APIError {
+            if let m = api.serverMessage { return "\(m) (\(api.status))" }
+            switch api.status {
+            case 401, 403: return "권한이 없습니다. 다시 로그인해 주세요. (\(api.status))"
+            case 404: return "요청한 정보를 찾을 수 없습니다. (404)"
+            default: return "서버 오류 (\(api.status)): \(api.body.prefix(120))"
+            }
+        }
+        if let url = self as? URLError {
+            switch url.code {
+            case .cannotConnectToHost, .cannotFindHost, .timedOut, .notConnectedToInternet, .networkConnectionLost:
+                return "서버에 연결할 수 없습니다. 설정의 서버 주소(\(AppConfig.shared.baseURL.absoluteString))를 확인해 주세요."
+            default: return url.localizedDescription
+            }
+        }
+        if self is DecodingError { return "서버 응답을 읽지 못했습니다. 잠시 후 다시 시도해 주세요." }
+        return localizedDescription
+    }
+
+}
