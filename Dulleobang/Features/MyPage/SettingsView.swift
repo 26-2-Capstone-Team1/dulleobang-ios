@@ -1,0 +1,57 @@
+import SwiftUI
+
+/// 로그인 화면(⚙︎)과 마이페이지(⚙︎) 양쪽에서 연다.
+struct SettingsView: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("useRoomPlan") private var useRoomPlan = true
+    @State private var cacheMB = AssetCache.sizeMB
+    @State private var captureCount = 0
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("RoomPlan 으로 벽·문·창 함께 스캔", isOn: $useRoomPlan)
+                    .disabled(!RoomPlanController.isSupported)
+            } header: {
+                Text("촬영")
+            } footer: {
+                Text(RoomPlanController.isSupported
+                     ? "LiDAR 기기입니다. 깊이(depth)와 RoomPlan 구조가 함께 저장됩니다."
+                     : "LiDAR 가 없는 기기입니다. 사진 + 카메라 포즈만 저장됩니다.")
+            }
+
+            Section("저장 공간") {
+                LabeledContent("3D 캐시", value: String(format: "%.0f MB", cacheMB))
+                Button("3D 캐시 비우기", role: .destructive) {
+                    AssetCache.clear()
+                    cacheMB = AssetCache.sizeMB
+                }
+                LabeledContent("기기에 남은 촬영본", value: "\(captureCount)개")
+                Button("촬영본 모두 삭제", role: .destructive) {
+                    try? FileManager.default.removeItem(at: CaptureRecorder.root)
+                    captureCount = 0
+                }
+            }
+
+            Section("정보") {
+                LabeledContent("앱 버전", value: AppConfig.shared.appVersion)
+                LabeledContent("기기", value: CaptureRecorder.deviceModel)
+                LabeledContent("3D 뷰어 라이브러리",
+                               value: ViewerAssetHandler.importMap().contains("./vendor") ? "앱 내장" : "CDN (인터넷 필요)")
+            }
+        }
+        .navigationTitle("설정")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            if !session.isLoggedIn {
+                ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } }
+            }
+        }
+        .onAppear {
+            cacheMB = AssetCache.sizeMB
+            captureCount = (try? FileManager.default.contentsOfDirectory(atPath: CaptureRecorder.root.path).count) ?? 0
+        }
+    }
+}
