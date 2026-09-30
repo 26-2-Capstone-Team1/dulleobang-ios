@@ -3,6 +3,9 @@ import SwiftUI
 
 /// 둘러보기 : 지도 위 가격 말풍선 + 아래 매물 시트 ("매물 · 총 N건")
 /// 좌표는 서버의 latitude/longitude 를 쓰고, 없으면 주소를 기기에서 지오코딩한다.
+struct BrowseMapView: View {
+    var body: some View { TabStack { BrowseMapContent() } }
+}
 
 enum SheetDetent: Hashable { case collapsed, half, full }
 

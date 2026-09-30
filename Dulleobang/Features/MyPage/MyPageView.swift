@@ -3,6 +3,9 @@ import SwiftUI
 
 /// 마이페이지 :
 /// 이름 · 내 정보 · 🔔 · ⚙︎ / [중개사 메뉴] / 관심 매물 · 내 가구 · 가구로 매물 비교 / 문의하기 · 중개사 신청하기 · 앱 버전 · 로그아웃
+struct MyPageView: View {
+    var body: some View { TabStack { MyPageContent() } }
+}
 
 private struct MyPageContent: View {
     @EnvironmentObject private var session: Session

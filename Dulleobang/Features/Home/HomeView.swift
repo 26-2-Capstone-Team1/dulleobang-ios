@@ -2,6 +2,9 @@ import SwiftUI
 
 /// 홈 : 로고 · 검색 · 최근 본 매물 · 새로 올라온 매물 + 필터 (3열 카드).
 /// 추천 기능은 두지 않는다 (팀 결정): 최신순 목록에 사용자가 필터만 건다
+struct HomeView: View {
+    var body: some View { TabStack { HomeContent() } }
+}
 
 private struct HomeContent: View {
     @EnvironmentObject private var session: Session
