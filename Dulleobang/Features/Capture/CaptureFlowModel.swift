@@ -151,7 +151,7 @@ final class CaptureFlowModel: ObservableObject {
             let missing = recorder.furnitureMissing
             if !missing.isEmpty {
                 let names = missing.prefix(4).joined(separator: ", ") + (missing.count > 4 ? " 외 \(missing.count - 4)개" : "")
-                let wideOK = false
+                let wideOK = recorder.furnitureNeedsWide
                 stopWarning = StopWarning(
                     title: "전체 사진이 없는 가구가 있어요",
                     message: "아직 전체가 한 화면에 나온 사진이 없는 가구: \(names)\n"
