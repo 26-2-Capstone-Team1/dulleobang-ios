@@ -5,6 +5,8 @@ struct SettingsView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
     @AppStorage("useRoomPlan") private var useRoomPlan = true
+    @AppStorage("lockFocus") private var lockFocus = true
+    @AppStorage("autoTorch") private var autoTorch = true
     @State private var cacheMB = AssetCache.sizeMB
     @State private var captureCount = 0
 
@@ -13,6 +15,8 @@ struct SettingsView: View {
             Section {
                 Toggle("RoomPlan 으로 벽·문·창 함께 스캔", isOn: $useRoomPlan)
                     .disabled(!RoomPlanController.isSupported)
+                Toggle("촬영 중 초점 고정 (끄면 계속 자동 초점)", isOn: $lockFocus)
+                Toggle("어두우면 손전등 자동으로 켜기", isOn: $autoTorch)
             } header: {
                 Text("촬영")
             } footer: {

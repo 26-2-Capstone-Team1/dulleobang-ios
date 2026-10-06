@@ -351,9 +351,7 @@ private struct WideShotScreen: View {
     let onSkipAll: () -> Void
 
     private var guide: String {
-        step.problem == ShotCheck.Problem.blocked.rawValue
-            ? "가리는 것이 없는 쪽으로 가까이 가서, \(step.label) 전체가 화면 안에 들어오게 찍어 주세요"
-            : "벽 쪽으로 최대한 물러나 \(Josa.eulReul(step.label)) 화면 가운데에 두고, 전체가 다 들어오게 찍어 주세요"
+        "벽 쪽으로 최대한 물러나 \(Josa.eulReul(step.label)) 화면 가운데에 두고, 전체가 다 들어오게 찍어 주세요"
     }
 
     var body: some View {
