@@ -452,6 +452,7 @@ final class CaptureRecorder {
         lastMeta = meta
         captureLog.captureId = captureId
         captureLog.tracking = timeline.events
+        try enc.encode(captureLog).write(to: dir.appendingPathComponent("capture_log.json"))
         if !depthSummaries.isEmpty, let depthSize, let colorSize {
             let file = DepthSummaryFile(
                 captureId: captureId,
