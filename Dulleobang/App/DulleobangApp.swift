@@ -9,7 +9,7 @@ struct DulleobangApp: App {
             RootView()
                 .environmentObject(session)
                 .preferredColorScheme(.light)
-                .tint(DB.purple)
+                .tint(DB.accent)
                 .task { await session.refresh() }
         }
     }

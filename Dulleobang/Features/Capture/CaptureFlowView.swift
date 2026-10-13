@@ -225,7 +225,7 @@ struct CaptureFlowView: View {
             })
         case .captured(let c):
             content = AnyView(VStack(spacing: 12) {
-                Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(DB.purple)
+                Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(DB.accent)
                 Text("촬영을 마쳤습니다").font(.headline)
                 Text("\(c.frameCount)장 · \(String(format: "%.0f", c.sizeMB)) MB\n깊이 \(c.hasDepth ? "✓" : "없음") · 방 구조 \(c.hasRoomPlan ? "✓" : "없음")")
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -372,7 +372,7 @@ private struct FurnitureTipBanner: View {
         .foregroundStyle(.white)
         .padding(14)
         .frame(maxWidth: .infinity)
-        .background(DB.purple.opacity(0.92), in: RoundedRectangle(cornerRadius: 14))
+        .background(DB.accent.opacity(0.92), in: RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
         .accessibilityElement(children: .combine)
     }
@@ -406,7 +406,7 @@ private struct WideShotScreen: View {
                 .foregroundStyle(.white)
                 .padding(14)
                 .frame(maxWidth: .infinity)
-                .background(DB.purple.opacity(0.92), in: RoundedRectangle(cornerRadius: 14))
+                .background(DB.accent.opacity(0.92), in: RoundedRectangle(cornerRadius: 14))
                 .padding(.top, 56)                                        // 위쪽 닫기 버튼 · 제목 아래
                 Spacer()
                 HStack {
