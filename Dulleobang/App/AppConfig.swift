@@ -6,7 +6,7 @@ final class AppConfig {
 
     /// 아직 HTTP 만 있어서 Info.plist 에 ATS 예외(NSAllowsArbitraryLoads)가 켜져 있다.
     /// HTTPS 도메인이 생기면 여기만 https://api.<도메인>/api 로 바꾸고 ATS 예외를 지운다.
-    static let defaultBaseURL = "http://localhost:8080/api"
+    static let defaultBaseURL = "http://34.47.87.3:8080/api"
 
     var baseURL: URL { URL(string: Self.defaultBaseURL)! }
     /// 로그인한 사용자 (X-User-Id 헤더). 로그아웃 상태면 nil
