@@ -4,9 +4,9 @@ import Security
 final class AppConfig {
     static let shared = AppConfig()
 
-    /// 아직 HTTP 만 있어서 Info.plist 에 ATS 예외(NSAllowsArbitraryLoads)가 켜져 있다.
-    /// HTTPS 도메인이 생기면 여기만 https://api.<도메인>/api 로 바꾸고 ATS 예외를 지운다.
-    static let defaultBaseURL = "http://34.47.87.3:8080/api"
+    /// 예전 http://34.47.87.3:8080/api 는 백엔드가 닫을 때까지 같은 서버.
+    /// 앱 전송 보안 설정은 서버가 반환하는 HTTP 리소스 주소를 허용한다.
+    static let defaultBaseURL = "https://34.47.87.3/api"
 
     var baseURL: URL { URL(string: Self.defaultBaseURL)! }
     /// 로그인한 사용자 (X-User-Id 헤더). 로그아웃 상태면 nil

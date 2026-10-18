@@ -10,9 +10,19 @@ settings:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 10.1.0
+  KakaoSDK:
+    url: https://github.com/kakao/kakao-ios-sdk
+    from: 2.30.0
 targets:
   Dulleobang:
     type: application
+    configFiles:
+      Debug: AuthConfig.example.xcconfig
+      Release: AuthConfig.example.xcconfig
     platform: iOS
     sources:
       - path: Dulleobang
@@ -21,6 +31,15 @@ targets:
       - path: Dulleobang/Resources/Viewer
         type: folder
         buildPhase: resources
+    dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: KakaoSDK
+        product: KakaoSDKCommon
+      - package: KakaoSDK
+        product: KakaoSDKAuth
+      - package: KakaoSDK
+        product: KakaoSDKUser
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: kr.ac.cau.dulleobang.app
@@ -44,6 +63,15 @@ targets:
           NSAllowsArbitraryLoads: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        GIDClientID: $(DULLEOBANG_GOOGLE_CLIENT_ID)
+        GIDServerClientID: $(DULLEOBANG_GOOGLE_SERVER_CLIENT_ID)
+        KakaoNativeAppKey: $(DULLEOBANG_KAKAO_NATIVE_APP_KEY)
+        CFBundleURLTypes:
+          - CFBundleURLName: google-signin
+            CFBundleURLSchemes: [$(DULLEOBANG_GOOGLE_URL_SCHEME)]
+          - CFBundleURLName: kakao-login
+            CFBundleURLSchemes: [$(DULLEOBANG_KAKAO_URL_SCHEME)]
+        LSApplicationQueriesSchemes: [kakaokompassauth, kakaolink]
 schemes:
   Dulleobang:
     build:

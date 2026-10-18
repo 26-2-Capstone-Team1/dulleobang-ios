@@ -6,6 +6,7 @@ import SwiftUI
 struct LoginView: View {
     @EnvironmentObject private var session: Session
     @State private var showEmail = false
+    @State private var socialBusy: LoginProvider?
     @State private var error: String?
     @State private var showSettings = false
 
@@ -36,6 +37,34 @@ struct LoginView: View {
             Spacer()
 
             VStack(spacing: 12) {
+                Button { startSocial(.kakao) } label: {
+                    HStack(spacing: 8) {
+                        if socialBusy == .kakao { ProgressView() } else { Image(systemName: "message.fill") }
+                        Text("카카오로 시작하기")
+                    }
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(Color.black.opacity(0.85))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(DB.kakao, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+
+                Button { startSocial(.google) } label: {
+                    HStack(spacing: 8) {
+                        if socialBusy == .google {
+                            ProgressView()
+                        } else {
+                            Text("G").font(.headline.weight(.heavy)).foregroundStyle(Color(rgb: 66, 133, 244))
+                        }
+                        Text("Google로 시작하기").font(.body.weight(.semibold)).foregroundStyle(DB.ink)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DB.line))
+                }
+                .buttonStyle(.plain)
 
                 Button { showEmail = true } label: {
                     HStack(spacing: 8) {
@@ -71,6 +100,22 @@ struct LoginView: View {
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack { SettingsView() }
+        }
+    }
+}
+
+extension LoginView {
+    private func startSocial(_ provider: LoginProvider) {
+        guard socialBusy == nil else { return }
+        socialBusy = provider
+        Task {
+            defer { socialBusy = nil }
+            do {
+                let token = try await SocialLogin.token(for: provider)
+                try await session.loginSocial(provider, token: token)
+            } catch {
+                if !error.isCancellation { self.error = error.userMessage }
+            }
         }
     }
 }
