@@ -1,0 +1,7 @@
+DULLEOBANG_GOOGLE_CLIENT_ID =
+DULLEOBANG_GOOGLE_SERVER_CLIENT_ID =
+DULLEOBANG_GOOGLE_URL_SCHEME = kr.ac.cau.dulleobang.google.unconfigured
+DULLEOBANG_KAKAO_NATIVE_APP_KEY =
+DULLEOBANG_KAKAO_URL_SCHEME = kr.ac.cau.dulleobang.kakao.unconfigured
+
+#include? "AuthConfig.local.xcconfig"
