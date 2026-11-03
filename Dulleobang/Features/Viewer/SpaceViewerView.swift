@@ -399,3 +399,5 @@ struct FurniturePickerSheet: View {
         }
     }
 }
+
+// MARK: - 3D 파일 하나 열어 보기 (설정 › 3D 뷰어 시험)
