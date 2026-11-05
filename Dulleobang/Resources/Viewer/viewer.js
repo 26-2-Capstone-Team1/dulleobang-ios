@@ -455,7 +455,19 @@ function prepareMeshMask(mesh, { test, near }) {
   idx.set(ownedTris, w * 3);
   geo.index.clearUpdateRanges?.();
   geo.index.needsUpdate = true;
-  mesh.userData.mask = { unowned: w, ownedTris, ownedOwner, hidden: 0 };
+  // 순서를 통째로 바꿨으니 다음 그리기 전까지는 인덱스 전체를 GPU 로 보내야 한다(synced = false).
+  // 방 메시는 가구 GLB 를 받는 동안 이미 한 번 그려져서 GPU 에 원래 순서가 올라가 있다. 이때 뒤쪽만 보내면
+  // 앞쪽이 옛 순서로 남아 삼각형 수천 개가 빠지고 배경색 구멍(검은 조각)으로 보인다
+  mesh.userData.mask = { unowned: w, ownedTris, ownedOwner, hidden: 0, synced: false };
+  if (!mesh.userData.maskSyncHook) {
+    mesh.userData.maskSyncHook = true;
+    const after = mesh.onAfterRender;                    // 그렸다 = 그 전에 바뀐 인덱스가 GPU 에 올라갔다
+    mesh.onAfterRender = function (...args) {
+      const mk = this.userData.mask;
+      if (mk) mk.synced = true;
+      return after.apply(this, args);
+    };
+  }
 }
 
 function applyPointsMask(pts, hide) {
@@ -482,7 +494,7 @@ function applyMeshMask(mesh, hide) {
   if (geo.index.addUpdateRange) {
     geo.index.clearUpdateRanges();
     // 앞쪽(가구 아닌 삼각형)이 이미 GPU 에 올라가 있으면 바뀐 뒤쪽만 보낸다. 아직이면 범위를 두지 않아 전체가 올라간다
-    geo.index.addUpdateRange(m.unowned * 3, own.length * 3);
+    if (m.synced) geo.index.addUpdateRange(m.unowned * 3, own.length * 3);
   }
   geo.index.needsUpdate = true;
   geo.setDrawRange(0, w * 3);
