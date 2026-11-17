@@ -13,7 +13,8 @@ private struct MyPageContent: View {
     @State private var myCount: Int?
     @State private var furnitureCount: Int?
     @State private var confirmLogout = false
-    
+    @State private var confirmDelete = false
+    @State private var error: String?
 
     var body: some View {
         ScrollView {
@@ -59,6 +60,9 @@ private struct MyPageContent: View {
                         NavRowLabel(title: "로그아웃", titleColor: DB.danger)
                     }
                     RowDivider()
+                    Button { confirmDelete = true } label: {
+                        NavRowLabel(title: "회원 탈퇴", titleColor: DB.sub)
+                    }
                 }
                 .buttonStyle(.plain)
             }
@@ -73,7 +77,24 @@ private struct MyPageContent: View {
             Button("로그아웃", role: .destructive) { Task { await session.logout() } }
             Button("취소", role: .cancel) {}
         }
-            }
+        .confirmationDialog("회원 탈퇴할까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("탈퇴하기", role: .destructive) { Task { await deleteAccount() } }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("계정과 내가 올린 매물 · 3D 파일 · 채팅이 서버에서 모두 삭제되고 되돌릴 수 없습니다.")
+        }
+        .errorAlert($error)
+    }
+
+    private func deleteAccount() async {
+        do {
+            try await session.deleteAccount()
+        } catch let e as APIError where e.isMissingEndpoint {
+            self.error = "서버에 아직 탈퇴 기능이 없습니다. 백엔드가 준비하면 다시 시도해 주세요. (\(e.status))"
+        } catch {
+            if !error.isCancellation { self.error = error.userMessage }
+        }
+    }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {

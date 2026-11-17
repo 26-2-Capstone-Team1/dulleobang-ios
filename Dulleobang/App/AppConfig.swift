@@ -4,7 +4,6 @@ import Security
 final class AppConfig {
     static let shared = AppConfig()
 
-    /// 예전 http://34.47.87.3:8080/api 는 백엔드가 닫을 때까지 같은 서버.
     /// 앱 전송 보안 설정은 서버가 반환하는 HTTP 리소스 주소를 허용한다.
     static let defaultBaseURL = "https://34.47.87.3/api"
 

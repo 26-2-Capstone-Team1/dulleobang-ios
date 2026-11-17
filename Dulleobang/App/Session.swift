@@ -301,6 +301,12 @@ final class Session: ObservableObject {
         chatBaseline = false
     }
 
+    /// 회원 탈퇴: 서버 계정을 지운 뒤 기기에서도 로그아웃한다.
+    func deleteAccount() async throws {
+        try await UserAPI.deleteAccount()
+        await logout()
+    }
+
     /// 채팅 목록을 15초마다 확인해 채팅 탭 배지와 새 메시지 배너를 갱신한다 (MainTabView 가 떠 있는 동안). 앱이 뒤에 있으면 건너뛴다
     func watchChats() async {
         chatBaseline = false
