@@ -72,12 +72,24 @@ targets:
           - CFBundleURLName: kakao-login
             CFBundleURLSchemes: [$(DULLEOBANG_KAKAO_URL_SCHEME)]
         LSApplicationQueriesSchemes: [kakaokompassauth, kakaolink]
+  DulleobangTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [DulleobangTests]
+    dependencies:
+      - target: Dulleobang
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Dulleobang:
     build:
       targets:
         Dulleobang: all
+        DulleobangTests: [test]
     run:
       config: Debug
       enableGPUValidationMode: false
       enableGPUFrameCaptureMode: disabled
+    test:
+      targets: [DulleobangTests]
