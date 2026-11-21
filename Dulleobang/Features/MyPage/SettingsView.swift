@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("useRoomPlan") private var useRoomPlan = true
     @AppStorage("lockFocus") private var lockFocus = true
     @AppStorage("autoTorch") private var autoTorch = true
+    @AppStorage(WalkOptions.schemeKey) private var walkScheme = "A"
     @State private var cacheMB = AssetCache.sizeMB
     @State private var captureCount = 0
 
@@ -23,6 +24,19 @@ struct SettingsView: View {
                 Text(RoomPlanController.isSupported
                      ? "LiDAR 기기입니다. 깊이(depth)와 RoomPlan 구조가 함께 저장됩니다."
                      : "LiDAR 가 없는 기기입니다. 사진 + 카메라 포즈만 저장됩니다.")
+            }
+
+            Section {
+                Picker("1인칭 조작", selection: $walkScheme) {
+                    Text("기본: 드래그로 둘러보기 · 두 손가락으로 걷기").tag("A")
+                    Text("조이스틱: 왼쪽 엄지로 걷기 · 오른쪽으로 둘러보기").tag("B")
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } header: {
+                Text("3D 둘러보기 (1인칭 조작)")
+            } footer: {
+                Text("핀치로 화각을 바꾸고, 두 번 탭하면 평면으로 바뀝니다. 눈높이는 1인칭 화면 오른쪽 바로 바꿉니다.")
             }
 
             Section("저장 공간") {
