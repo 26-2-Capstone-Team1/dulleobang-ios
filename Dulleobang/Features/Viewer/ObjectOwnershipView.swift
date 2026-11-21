@@ -363,3 +363,100 @@ struct ObjectShotZoomView: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+/// 가구 빼 보기: 전 세입자의 개인 가구를 하나씩 켜고 끈다 .
+/// 서버에 보내지 않고 이 기기의 3D 에서만 바꿔 본다. 스캔(리콘)에는 가구가 모두 들어 있으므로 처음에는 모두 켜져 있고,
+/// 창을 닫아도 끈 가구는 계속 빠져 있다 (다시 열면 끈 그대로)
+struct FurnitureRemovalView: View {
+    let objects: [SceneObject]
+    let names: [String: String]
+    @ObservedObject var shots: ObjectShots
+    let onChange: ([String]) -> Void                    // 끈(뺀) 가구 → 3D 에서 숨긴다
+
+    @State private var zoom: ShotZoom?
+    @State private var off: Set<String>
+
+    /// removed: 지금 3D 에서 빠져 있는 가구 (지난번에 끈 것 · 보고 있는 입주 예상에서 빠진 것). 처음이면 없음 → 모두 켜짐
+    init(objects: [SceneObject], removed: [String], names: [String: String], shots: ObjectShots,
+         onChange: @escaping ([String]) -> Void) {
+        self.objects = objects
+        self.names = names
+        _shots = ObservedObject(wrappedValue: shots)
+        self.onChange = onChange
+        _off = State(initialValue: Set(objects.filter(\.canRemove).map(\.objectId).filter(removed.contains)))
+    }
+
+    private var removable: [SceneObject] { objects.filter(\.canRemove) }
+    /// 그대로 남는 가구. 고정 설비는 맨 아래로
+    private var staying: [SceneObject] {
+        let s = objects.filter { !$0.canRemove }
+        return s.filter { !$0.isFixture } + s.filter(\.isFixture)
+    }
+    private var offIds: [String] { removable.map(\.objectId).filter { off.contains($0) } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if removable.isEmpty {
+                    Section {
+                        Text("중개사가 개인 가구로 정한 가구가 없어서 뺄 수 있는 가구가 없습니다. 지금 보이는 모습이 입주할 때의 모습이에요.")
+                            .font(.subheadline)
+                    }
+                } else {
+                    Section {
+                        ForEach(removable) { o in
+                            HStack(spacing: 12) {
+                                ObjectShotThumb(image: shots.images[o.objectId]) { showZoom(o) }     // 사진을 누르면 크게
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(name(o)).font(.subheadline.weight(.semibold))
+                                    Text(Fmt.dims(o.dimensions)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Toggle(name(o), isOn: Binding(
+                                    get: { !off.contains(o.objectId) },
+                                    set: { on in if on { off.remove(o.objectId) } else { off.insert(o.objectId) } }))
+                                    .labelsHidden()
+                                    .tint(DB.accent)
+                            }
+                        }
+                    } header: {
+                        Text("전 세입자의 개인 가구")
+                    } footer: {
+                        Text("끄면 그 가구가 3D 에서 빠지고, 다시 켜면 돌아옵니다. 창을 닫아도 끈 그대로예요.")
+                    }
+                }
+
+                if !staying.isEmpty {
+                    Section {
+                        ForEach(staying) { o in
+                            HStack(spacing: 12) {
+                                ObjectShotThumb(image: shots.images[o.objectId], width: 56) { showZoom(o) }
+                                Text(name(o)).font(.subheadline)
+                                Spacer()
+                                Text(Self.reason(o)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } header: {
+                        Text("그대로 남는 가구")
+                    }
+                }
+            }
+            .navigationTitle("가구 빼 보기")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $zoom) { z in ObjectShotZoomView(zoom: z) }
+            .onChange(of: off) { _, _ in onChange(offIds) }     // 여는 것만으로는 3D 를 바꾸지 않는다
+        }
+    }
+
+    private func name(_ o: SceneObject) -> String { names[o.objectId] ?? Fmt.objectLabel(o.category) }
+
+    private func showZoom(_ o: SceneObject) {
+        if let image = shots.images[o.objectId] { zoom = ShotZoom(id: o.objectId, name: name(o), image: image) }
+    }
+
+    private static func reason(_ o: SceneObject) -> String {
+        if o.isFixture { return "고정 설비" }
+        if o.isRentalOption { return "임대 옵션" }
+        return "미분류"
+    }
+}
