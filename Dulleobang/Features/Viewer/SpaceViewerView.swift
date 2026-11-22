@@ -155,9 +155,10 @@ struct SpaceViewerView: View {
         }
         .sheet(isPresented: $showOwnership, onDismiss: { model.restoreOwnershipColors() }) {
             ObjectOwnershipView(listingId: model.listingId, objects: model.objects, objectsVersion: model.objectsVersion,
-                                names: model.objectNames, shots: model.shots,
+                                names: model.objectNames, shots: model.shots, addToMineByDefault: !route.ownerIsBroker,
                                 onPreview: { id, type in model.previewOwnership(id, type) },
-                                onSaved: {
+                                onSaved: { message in
+                                    model.toast = message
                                     Task { await model.refreshSpaceInfo() }
                                 },
                                 onStale: { message in
@@ -393,16 +394,18 @@ struct FurniturePickerSheet: View {
     @State private var items: [Furniture] = []
     @State private var error: String?
     @State private var loading = true
+    @State private var showCatalog = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
                 if !loading && items.isEmpty {
-                    Text("등록된 가구가 없습니다. 마이페이지 › 내 가구에서 먼저 가구를 촬영해 주세요.")
+                    Text("등록된 가구가 없습니다. 오른쪽 위 ‘웹에서 가져오기’에 상품 링크를 넣거나, 마이페이지 › 내 가구에서 가구를 촬영해 주세요.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(items) { f in
+                    let usable = f.isReady && !placedIds.contains(f.furnitureId)
                     Button {
                         onPick(f)
                         dismiss()
@@ -413,19 +416,33 @@ struct FurniturePickerSheet: View {
                                 Text("배치됨").font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        .foregroundStyle(DB.ink)             // 버튼 색(초록)으로 물들지 않게 — 내 가구 목록과 같은 검은 글자 (.primary 는 버튼 색을 따라가서 초록으로 남았다)
+                        .opacity(usable ? 1 : 0.45)
                     }
-                    .disabled(!f.isReady || placedIds.contains(f.furnitureId))
+                    .disabled(!usable)
                 }
             }
             .navigationTitle("내 가구 불러오기")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("웹에서 가져오기") { showCatalog = true }
+                }
+            }
             .overlay { if loading { ProgressView() } }
-            .task {
-                do { items = try await FurnitureAPI.mine() } catch { self.error = error.userMessage }
-                loading = false
+            .task { await load() }
+            .sheet(isPresented: $showCatalog) {
+                WebFurnitureImportView(onAdded: { Task { await load() } })
             }
             .errorAlert($error)
         }
+        .preferredColorScheme(.light)        // 3D 뷰어는 다크지만 이 목록 · 웹에서 가져오기는 밝은 화면 기준으로 만든 것이라, 다크에서는 글자가 안 보였다
+        .presentationBackground(Color(.systemGroupedBackground))     // 반쯤 올라온 시트는 유리처럼 비쳐서 뒤의 3D 가 글자에 겹쳤다 → 불투명하게
+    }
+
+    private func load() async {
+        do { items = try await FurnitureAPI.mine() } catch { if !error.isCancellation { self.error = error.userMessage } }
+        loading = false
     }
 }
 
