@@ -514,6 +514,15 @@ final class APIDecodingTests: XCTestCase {
         // 모르는 원인 코드 · 원인이 없는 응답은 서버가 보낸 message 그대로
         let unknown = try decode(AIJob.self, #"{"jobId": "j2", "status": "FAILED", "message": "실패", "error": {"code": "NEW_REASON", "message": "x", "retryable": false}}"#)
         XCTAssertEqual(unknown.failureMessage, "실패")
+        // AI 가 보낸 사용자용 한국어 문장은 원인 코드가 있어도 그대로
+        let why = "가구 크기를 믿을 만하게 재지 못해 결과를 만들지 않았어요. 옆에서 한 바퀴 더 찍어 주세요."
+        let scale = try decode(AIJob.self, #"{"jobId": "j5", "status": "FAILED", "error": {"code": "SCALE_UNRELIABLE", "message": "\#(why)", "retryable": false}}"#)
+        XCTAssertEqual(scale.failureMessage, why)
+        XCTAssertEqual(scale.error?.retryable, false)
+        let english = try decode(AIJob.self, #"{"jobId": "j6", "status": "FAILED", "error": {"code": "SCALE_UNRELIABLE", "message": "scale check failed", "retryable": false}}"#)
+        XCTAssertEqual(english.failureMessage, ServerErrorText.jobFailure["SCALE_UNRELIABLE"], "한국어 문장이 없으면 앱 문구")
+        XCTAssertFalse(ServerErrorText.jobFailure["SCALE_UNRELIABLE"]?.contains("공간") ?? true, "가구 작업에도 맞는 말")
+        XCTAssertNotNil(ServerErrorText.forUser["JOB_NOT_RETRYABLE"], "재시도가 안 되는 작업 (409)")
         let running = try decode(AIJob.self, #"{"jobId": 3, "status": "RUNNING", "progress": 10, "error": null}"#)
         XCTAssertNil(running.error)
         XCTAssertNil(running.failureMessage)
