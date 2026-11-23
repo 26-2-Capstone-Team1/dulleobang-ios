@@ -274,6 +274,11 @@ struct FurnitureRegisterView: View {
                     }
                     .pickerStyle(.navigationLink)
                 }
+                Section("이런 가구는 잘 안 될 수 있어요") {
+                    ForEach(FurnitureCaptureLimits.items) { item in
+                        Label(item.text, systemImage: item.icon).font(.footnote)
+                    }
+                }
                 Section {
                     Button { Task { await submit() } } label: {
                         HStack { Spacer(); if saving { ProgressView() } else { Text("등록하고 가구 촬영하기") }; Spacer() }
