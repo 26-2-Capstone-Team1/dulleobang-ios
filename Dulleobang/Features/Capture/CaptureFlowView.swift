@@ -6,6 +6,7 @@ struct CaptureFlowView: View {
     @StateObject private var model: CaptureFlowModel
     private let onFinish: () -> Void
     private let onCaptured: ((CapturedSpace) -> Void)?
+    @State private var confirmCancelJob = false
     @Environment(\.dismiss) private var dismiss
 
     init(target: CaptureFlowModel.Target, onFinish: @escaping () -> Void = {},
@@ -56,6 +57,12 @@ struct CaptureFlowView: View {
         .onAppear { model.appear() }
         .onDisappear { model.disappear() }
         .statusBarHidden()
+        .confirmationDialog("대기 중인 작업을 취소할까요?", isPresented: $confirmCancelJob, titleVisibility: .visible) {
+            Button("작업 취소", role: .destructive) { Task { await model.cancelJob() } }
+            Button("계속 기다리기", role: .cancel) {}
+        } message: {
+            Text("AI 가 아직 시작하지 않은 작업이에요. 취소하면 같은 대상을 다시 촬영해 올릴 수 있어요.")
+        }
         .alert(model.notice ?? "", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             Button("확인", role: .cancel) {}
         }
@@ -117,8 +124,8 @@ struct CaptureFlowView: View {
             if model.phase == .ready { PreScanChecklist(kind: model.kind) }   // 촬영 전 확인 (시작 전 화면만)
             if model.phase == .recording, let gap = model.stats.coverageGap {
                 CoverageGapBanner(info: gap)                                 // 덜 찍힌 곳: 화살표 + 한 줄 (미니맵의 주황색 동그라미 쪽)
-            } else {
-                Text(model.phase == .ready ? readyHint : model.stats.hint)
+            } else if let text = model.phase == .ready ? readyHint : model.stats.hint {
+                Text(text)
                     .font(.callout).multilineTextAlignment(.center)
                     .padding(12).frame(maxWidth: .infinity)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -126,7 +133,7 @@ struct CaptureFlowView: View {
 
             if model.phase == .recording {
                 HStack(spacing: 16) {
-                    Label("\(model.stats.kept)장", systemImage: "photo.stack")
+                    Label(Self.keptText(model.stats.kept, kind: model.kind), systemImage: "photo.stack")
                     Label(String(format: "%.1f m", model.stats.spanM), systemImage: "figure.walk")
                         .accessibilityLabel("이동 범위 \(String(format: "%.1f", model.stats.spanM)) 미터")
                     if let floor = model.stats.floorCoverage {
@@ -176,15 +183,21 @@ struct CaptureFlowView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.stats.furnitureTip)
     }
 
-    private var readyHint: String {
+    /// 촬영 중 사진 수. 가구는 서버 한도(300장)를 넘으면 '312→300장' — 끝낼 때 고르게 솎아 300장만 보낸다
+    nonisolated static func keptText(_ kept: Int, kind: CaptureKind) -> String {
+        let cap = AppConfig.shared.furnitureMaxFrames
+        return kind == .furniture && kept > cap ? "\(kept)→\(cap)장" : "\(kept)장"
+    }
+
+    /// 시작 전 화면의 한 줄. 위 '촬영 전 확인' 과 같은 말은 적지 않는다
+    private var readyHint: String? {
         switch model.kind {
         case .room:
             return model.useRoomPlan
-                ? "방을 천천히 한 바퀴 걸으며 찍어 주세요. 나머지는 화면 안내를 따르면 돼요.\n"
-                    + "가구는 하나씩 전체가 한 화면에 들어오게도 찍어 주세요 (위 목록이 ✓ 로 바뀌어요)"
-                : "방을 천천히 한 바퀴 걸으며 찍어 주세요.\n창문·문·구석이 모두 보이게, 나머지는 화면 안내를 따르면 돼요."
+                ? "가구는 하나씩 전체가 한 화면에 들어오게도 찍어 주세요 (위 목록이 ✓ 로 바뀌어요)"
+                : "창문 · 문 · 구석이 모두 보이게 찍어 주세요"
         case .furniture:
-            return "가구 전체가 화면에 들어오게 1~2 m 떨어져서\n가구 주위를 천천히 한 바퀴 도세요."
+            return nil
         }
     }
 
@@ -213,10 +226,16 @@ struct CaptureFlowView: View {
             content = AnyView(VStack(spacing: 12) {
                 ProgressView()
                 Text(msg).multilineTextAlignment(.center)
-                Text("3D 생성에는 몇 분 이상 걸릴 수 있습니다.\n닫아도 서버에서 계속 처리됩니다.")
+                Text(model.jobQueued
+                     ? "AI 서버 대기열에서 차례를 기다리는 중이에요. 닫아도 서버에서 계속 기다리고,\n오래 걸리면 작업을 취소하고 나중에 다시 올릴 수 있어요."
+                     : "3D 생성에는 몇 분 이상 걸릴 수 있습니다.\n닫아도 서버에서 계속 처리됩니다.")
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 jobIdLine
                 Button("닫기") { close() }.buttonStyle(.bordered)
+                if model.jobQueued {
+                    Button("대기 중인 작업 취소", role: .destructive) { confirmCancelJob = true }
+                        .font(.footnote)
+                }
             })
         case .done:
             content = AnyView(VStack(spacing: 12) {
@@ -467,9 +486,10 @@ struct PreScanChecklist: View {
                     Item(icon: "person.fill.xmark", text: "다른 사람은 화면 밖으로"),
                     Item(icon: "lightbulb.fill", text: "(가능하면) 불 켜기")]
         case .furniture:
-            return [Item(icon: "figure.walk", text: "가구 주위를 천천히 한 바퀴"),
-                    Item(icon: "person.fill.xmark", text: "사람 · 물건이 가구 앞을 가리지 않게"),
-                    Item(icon: "lightbulb.fill", text: "(가능하면) 불 켜기")]
+            // 가구 위 물건 · 촬영 중 가구 이동은 실패 원인
+            return [Item(icon: "figure.walk", text: "1~2 m 떨어져 옆에서(의자는 좌석 높이쯤) 천천히 한 바퀴 → 그다음 위에서 내려다보기"),
+                    Item(icon: "shippingbox", text: "가구 위 물건은 치우고, 찍는 동안 가구는 옮기지 않기 (사람이 돌기)"),
+                    Item(icon: "lightbulb.fill", text: "다른 가구가 가리지 않는 넓은 곳에서 · (가능하면) 불 켜기")]
         }
     }
 
@@ -485,6 +505,20 @@ struct PreScanChecklist: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
+}
+
+/// 가구 촬영 → 3D 의 알려진 한계 . 가구 등록 화면에 보여 준다 (촬영 화면에도 한 줄 있었는데 같은 말이라 뺐다)
+enum FurnitureCaptureLimits {
+    struct Item: Identifiable {
+        let icon: String
+        let text: String
+        var id: String { text }
+    }
+    static let items = [
+        Item(icon: "xmark.circle", text: "유리 상판 탁자는 3D 로 만들지 못해요"),
+        Item(icon: "chair", text: "다리가 별 모양인 사무용 의자는 폭이 실제보다 좁게 나올 수 있어요"),
+        Item(icon: "cabinet", text: "벽에 붙은 가구는 뒤쪽을 못 찍어 깊이가 정확하지 않을 수 있어요"),
+    ]
 }
 
 /// 덜 찍힌 곳 미니맵 (방 촬영 · RoomPlan): 벽을 초록(사진 3장 이상) · 노랑 · 주황(덜 찍힘)으로, 파란 점 = 내 위치(위쪽이 바라보는 방향),
@@ -581,3 +615,5 @@ private struct CoverageGapBanner: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+// MARK: - 저장된 촬영본 올리기
