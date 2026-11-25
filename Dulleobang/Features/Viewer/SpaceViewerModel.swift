@@ -157,6 +157,22 @@ final class SpaceViewerModel: ObservableObject {
     /// 가구 이름. 같은 이름이 둘 이상이면 번호를 붙인다 (수납장 1 · 수납장 2, 3D 라벨과 같음)
     var objectNames: [String: String] { Fmt.objectNames(objects) }
     private var initialPlacements: [Placement]?
+    /// 저장하는 높이의 기준 바닥: 서버가 준 바닥 높이(floorHeight, 없으면 0). 뷰어가 방 메시에서 잡은 바닥(.bounds)은
+    /// 장면을 열 때마다 늦게 오거나 달라질 수 있어서, Placement.position.y = baseFloorY + 띄운 높이로 저장 · 복원한다
+    /// (매물 비교가 만든 배치도 같은 기준: y = floorHeight → 바닥)
+    private var baseFloorY: Double = 0
+    /// 뷰어에 loadScene 을 보낸 장면 번호: 가구는 그 장면이 보내진 뒤에만 뷰어에 넣는다 (먼저 넣으면 장면 정리가 지운다)
+    private var sceneSentGeneration = -1
+    /// 장면을 보내기 전에 실패한 장면 번호 (그 장면을 기다리던 가구는 버린다)
+    private var failedGeneration = -1
+    /// 뷰어에 장면이 하나라도 떠 있는가 (다시 열기가 실패해도 앞 장면은 화면에 남아 쓸 수 있다)
+    private var hasScene = false
+    /// 이번 되살리기에서 이미 다룬 저장 배치 (이어서 되살릴 때 건너뛴다: 그 사이 사용자가 뺀 가구가 되살아나지 않게)
+    private var restoreHandled: Set<String> = []
+    /// 저장된 배치를 아직 다 되살리지 못했다 (되살리는 중에 장면을 다시 열면 다음 장면이 이어서 되살린다)
+    private var restorePending = false
+    /// 방 구조가 없는 매물: 뷰어가 방 메시에서 바닥 · 천장을 잡았는가 (그 전의 천장은 어림값이라 띄운 높이를 깎지 않는다)
+    private var boundsAdopted = false
 
     init(listingId: String, state: RoomStateKind = .current, initialPlacements: [Placement]? = nil) {
         self.listingId = listingId
@@ -186,8 +202,14 @@ final class SpaceViewerModel: ObservableObject {
 
         loading = "공간 정보 불러오는 중"
         progress = nil
-        let carried: [PlacedItem]? = keepPlaced ? (placed.isEmpty ? (pendingCarry ?? []) : placed) : nil
+        // 가져갈 가구: 화면에 있는 것 + 앞 장면이 아직 다시 놓지 못한 것 (다시 놓는 중에 또 다시 열어도 잃지 않게)
+        let carried: [PlacedItem]? = keepPlaced
+            ? placed + (pendingCarry ?? []).filter { c in !placed.contains { $0.id == c.id } } : nil
         pendingCarry = carried
+        if !keepPlaced {
+            restorePending = true
+            restoreHandled = []
+        }
         placed = []
         selectedId = nil
         do {
@@ -225,6 +247,8 @@ final class SpaceViewerModel: ObservableObject {
             openedMesh = mesh
             nextMesh = next
             self.room = room
+            baseFloorY = room.floorY
+            boundsAdopted = false
             removedIds = removed
             objects = space.objects
             // 미리 빼 본 가구는 장면을 다시 열어도(메시 대체판 · 점구름으로 바꿔 열 때 등) 계속 빼 둔다
@@ -288,14 +312,22 @@ final class SpaceViewerModel: ObservableObject {
                                                   glass: room.glass, mirrors: mirrors))
             viewer.call("setMode", mode.rawValue)
             viewer.call("setOverlay", overlay)
-            pendingCarry = nil
+            sceneSentGeneration = generation
+            hasScene = true
             if let carried {
-                for p in carried { await add(p.furniture, x: p.x, z: p.z, yaw: p.yaw, elevation: p.elevation) }
-            } else {
-                await restorePlacements()
+                for p in carried {
+                    if isStale() { return }
+                    await add(p.furniture, x: p.x, z: p.z, yaw: p.yaw, elevation: p.elevation)
+                }
             }
+            if isStale() { return }
+            pendingCarry = nil
+            // 처음 열 때, 또는 저장된 배치를 되살리다 장면을 다시 연 경우 (이미 놓인 가구는 add 가 건너뛴다)
+            if restorePending { await restorePlacements(isStale: isStale) }
         } catch {
             if isStale() { return }
+            // 앞 장면이 화면에 남아 있으면 기다리던 가구는 그 장면에 넣는다. 장면이 없으면 버린다
+            if hasScene { sceneSentGeneration = generation } else { failedGeneration = generation }
             pendingCarry = nil
             if let carried { placed = carried }     // 씬을 못 바꿨으니 화면에 남은 가구를 계속 다룰 수 있게
             self.error = error.userMessage
@@ -310,27 +342,31 @@ final class SpaceViewerModel: ObservableObject {
         return (usable.first ?? (hasPoints ? nil : candidates.last), usable.count > 1 ? usable[1] : nil)
     }
 
-    private func restorePlacements() async {
+    private func restorePlacements(isStale: () -> Bool) async {
         let list: [Placement]
         if let initialPlacements {
-            list = initialPlacements
-            self.initialPlacements = nil
+            list = initialPlacements                // (다 되살린 뒤에 지운다: 중간에 장면을 다시 열면 다음 장면이 다시 쓴다)
         } else {
             list = (try? await ListingAPI.placements(listingId)) ?? []
         }
-        for p in list {
-            guard let f = try? await FurnitureAPI.get(p.furnitureId) else { continue }
-            // position.y 는 가구 밑면 높이 (저장할 때 바닥 + 띄운 높이). 예전 저장(바닥)이면 0
-            let lift = room.map { p.position.y - $0.floorY } ?? 0
-            await add(f, x: p.position.x, z: p.position.z, yaw: p.rotation.yaw, elevation: max(0, lift))
+        for p in list where !restoreHandled.contains(p.furnitureId) {
+            if isStale() { return }
+            guard let f = try? await FurnitureAPI.get(p.furnitureId) else { restoreHandled.insert(p.furnitureId); continue }
+            if isStale() { return }
+            // position.y 는 가구 밑면 높이 = 기준 바닥(baseFloorY) + 띄운 높이. 예전 저장(바닥 높이)은 0 이하 → 바닥
+            await add(f, x: p.position.x, z: p.position.z, yaw: p.rotation.yaw, elevation: max(0, p.position.y - baseFloorY))
+            if placed.contains(where: { $0.id == p.furnitureId }) { restoreHandled.insert(p.furnitureId) }
         }
+        if isStale() { return }
+        restorePending = false
+        initialPlacements = nil
     }
 
     private static func dimensionsText(_ d: RoomDimensions?, _ r: Room) -> String {
         let f = r.footprint                                     // 벽으로 잰 크기가 있으면 그것 (서버 값은 축에 맞춘 범위일 수 있다)
         let w = f?.width ?? d?.width ?? r.width, dp = f?.depth ?? d?.depth ?? r.depth, h = d?.height ?? (r.ceilingY - r.floorY)
         let area = f?.area ?? d?.area ?? w * dp
-        return String(format: "%.2f × %.2f m · 층고 %.2f m · ", w, dp, h) + Fmt.area(area)
+        return String(format: "%.2f × %.2f m, 층고 %.2f m, ", w, dp, h) + Fmt.area(area)
     }
 
     // MARK: - 이벤트
@@ -351,10 +387,10 @@ final class SpaceViewerModel: ObservableObject {
         case .meshFailed(let m):
             if let cur = openedMesh, nextMesh != nil || hasPointsFallback {
                 failedMeshes.insert(cur)
-                toast = nextMesh != nil ? "방 메시를 열지 못해 다른 파일로 다시 엽니다" : "방 메시를 열지 못해 점구름으로 엽니다"
+                toast = nextMesh != nil ? "3D 방을 열지 못해 가벼운 파일로 다시 엽니다" : "3D 방을 열지 못해 점으로 된 3D 로 엽니다"
                 Task { await load(keepPlaced: !placed.isEmpty) }
             } else {
-                error = "방 메시를 열지 못했습니다" + (m.isEmpty ? "" : ": \(m)")
+                error = "3D 방을 열지 못했습니다" + (m.isEmpty ? "" : " (\(m))")
                 loading = nil
             }
         case .crashed:
@@ -363,8 +399,8 @@ final class SpaceViewerModel: ObservableObject {
             crashCount += 1
             if let cur = openedMesh, nextMesh != nil || hasPointsFallback {
                 failedMeshes.insert(cur)
-                toast = nextMesh != nil ? "방 메시가 이 기기에서 너무 커서 다른 파일로 다시 엽니다"
-                                        : "방 메시가 이 기기에서 너무 커서 점구름으로 다시 엽니다"
+                toast = nextMesh != nil ? "3D 방이 이 기기에서 열기에 너무 커서 가벼운 파일로 다시 엽니다"
+                                        : "3D 방이 이 기기에서 열기에 너무 커서 점으로 된 3D 로 다시 엽니다"
             } else if crashCount >= 2 {
                 error = "3D 뷰어가 계속 멈춥니다. 이 기기에서 열기에는 3D 파일이 너무 큰 것 같아요."
                 loading = nil
@@ -380,13 +416,22 @@ final class SpaceViewerModel: ObservableObject {
         case .furnitureLoaded: pushStates()
         case .bounds(let lo, let hi):
             // 서버가 방 구조를 안 준 방: 뷰어가 방 메시 크기에서 잡은 범위로 바닥 · 천장 · 가구를 놓을 수 있는 범위를 정한다
-            guard var r = room, !r.hasGeometry else { return }
+            guard var r = room, !r.hasGeometry, sceneSentGeneration == loadGeneration else { return }
             r.bboxMin = lo
             r.bboxMax = hi
             r.floorY = lo.y
             r.ceilingY = hi.y
             room = r
+            boundsAdopted = true
             dimensionsText = Self.dimensionsText(nil, r)
+            // 띄운 높이는 바닥에서 잰 값이라 그대로 둔다 (뷰어도 가구를 새 바닥 + 띄운 높이로 옮긴다). 천장이 낮아졌으면 그 아래로
+            for i in placed.indices {
+                let v = clampElevation(placed[i].elevation, dims: placed[i].dims)
+                if abs(v - placed[i].elevation) > 0.0001 {
+                    placed[i].elevation = v
+                    viewer.call("setFurnitureTransform", placed[i].id, placed[i].x, placed[i].z, placed[i].yaw, v)
+                }
+            }
             recheckAll()
         case .transform(let id, let x, let z, let yaw, _):
             guard let i = placed.firstIndex(where: { $0.id == id }) else { return }
@@ -424,7 +469,9 @@ final class SpaceViewerModel: ObservableObject {
         guard let dims = f.dimensions, f.modelUri != nil else { error = "\(f.label) 의 3D 모델이 아직 준비되지 않았습니다"; return }
         guard !placed.contains(where: { $0.id == f.id }) else { toast = "이미 배치한 가구입니다"; return }
         if mode == .walk { mode = .overview }       // 가구는 위에서 보며 옮기는 게 편하다
-        let others = placed.map { (id: $0.id, rect: $0.rect) }
+        // (장면을 다시 여는 중이면 아직 다시 놓지 않은 가구도 피해서)
+        let pend = (pendingCarry ?? []).filter { c in !placed.contains { $0.id == c.id } }
+        let others = (placed + pend).map { (id: $0.id, rect: $0.rect) }
         if let fit = CollisionChecker.autoFit(dims, room: room, others: others) {
             await add(f, x: fit.x, z: fit.z, yaw: fit.yaw)
         } else {
@@ -437,6 +484,14 @@ final class SpaceViewerModel: ObservableObject {
         guard let uri = f.modelUri, let dims = f.dimensions else { return }
         do {
             let url = try await AssetCache.viewerURL(for: uri, defaultExt: "glb")
+            // 지금 장면이 뷰어에 보내진 뒤에 넣는다 (장면을 여는 중에 고른 가구 · 앞 장면에서 되살리던 가구도 지금 장면으로)
+            while sceneSentGeneration != loadGeneration && failedGeneration != loadGeneration {
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard sceneSentGeneration == loadGeneration else { return }
+            // 같은 가구가 두 번 들어가지 않게: 내려받는 동안 같은 가구를 또 고르거나, 저장된 배치를 되살리는 중에 고른 경우
+            guard !placed.contains(where: { $0.id == f.id }) else { return }
             names[f.id] = f.label
             let lift = clampElevation(elevation, dims: dims)
             placed.append(PlacedItem(furniture: f, x: x, z: z, yaw: yaw, elevation: lift))
@@ -444,7 +499,7 @@ final class SpaceViewerModel: ObservableObject {
                                                          elevation: lift, label: f.label, kind: f.category))
             recheckAll()
         } catch {
-            self.error = "가구 모델을 내려받지 못했습니다: \(error.userMessage)"
+            self.error = "가구 모델을 내려받지 못했습니다. \(error.userMessage)"
         }
     }
 
@@ -493,7 +548,9 @@ final class SpaceViewerModel: ObservableObject {
     }
 
     private func clampElevation(_ v: Double, dims: Dimensions) -> Double {
-        min(max(0, v), maxElevation(dims))
+        // 방 구조가 없는 매물에서 뷰어가 아직 천장을 못 잡았으면 어림 천장(2.4 m)으로 깎지 않는다 (.bounds 때 한 번 맞춘다)
+        if room?.hasGeometry == false && !boundsAdopted { return max(0, v) }
+        return min(max(0, v), maxElevation(dims))
     }
 
     func removeSelected() {
@@ -505,8 +562,8 @@ final class SpaceViewerModel: ObservableObject {
     }
 
     func save(overwrite: Bool = false) async {
-        let y = room?.floorY ?? 0
-        let list = placed.map {                     // position.y = 가구 밑면 높이 (바닥 + 띄운 높이)
+        let y = baseFloorY
+        let list = placed.map {                     // position.y = 가구 밑면 높이 (기준 바닥 + 띄운 높이)
             Placement(furnitureId: $0.id, position: Vec3(x: $0.x, y: y + $0.elevation, z: $0.z), rotation: Rotation(yaw: $0.yaw),
                       isPlaceable: $0.ok, collisions: $0.collisions)
         }
@@ -525,8 +582,9 @@ final class SpaceViewerModel: ObservableObject {
         guard let room else { return }
         for i in placed.indices {
             let others = placed.indices.filter { $0 != i }.map { (id: placed[$0].id, rect: placed[$0].rect) }
-            let othersY = Dictionary(uniqueKeysWithValues: placed.indices.filter { $0 != i }
-                                        .map { (placed[$0].id, placed[$0].yRange(floorY: room.floorY)) })
+            let othersY = Dictionary(placed.indices.filter { $0 != i }
+                                        .map { (placed[$0].id, placed[$0].yRange(floorY: room.floorY)) },
+                                     uniquingKeysWith: { a, _ in a })   // (같은 id 가 둘이어도 멈추지 않게)
             let yr = placed[i].yRange(floorY: room.floorY)
             // 높이가 겹치는 것끼리만 부딪힌다: 벽 선반은 그 아래 책상 · 침대와, 책상 위 스탠드는 책상과 겹치지 않는다
             placed[i].collisions = CollisionChecker.check(placed[i].rect, topY: yr.upperBound, room: room, others: others,

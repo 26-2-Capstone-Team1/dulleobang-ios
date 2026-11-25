@@ -155,7 +155,7 @@ enum CaptureAlert: String, CaseIterable, Equatable {
         switch self {
         case .trackingLost: return "위치를 놓쳤어요"
         case .tooDark: return "어두워서 사진이 흔들려요"
-        case .tooFast: return "너무 빨라요 · 사진이 흔들려요"
+        case .tooFast: return "너무 빨라서 사진이 흔들려요"
         case .featureless: return "무늬 없는 면만 보여요"
         case .tooClose: return "너무 가까워요"
         case .standingStill: return "제자리에서만 찍고 있어요"
@@ -927,18 +927,18 @@ struct ObjectOrbitTracker {
             // 높이 든 채로 돌면 사진이 둘레로 세지지 않는다 (위에서 내려다본 사진). 반 바퀴를 넘긴 뒤에는 벽에 붙은 가구라
             // 내려다보라고 할 수도 있어서 여기서만 낮추라고 한다
             if Self.elevationDeg(camera.columns.3.xyz, c) > config.sideMaxElevationDeg {
-                return "폰을 낮춰 가구 옆모습을 비춰 주세요 — 의자는 좌석 높이쯤 (\(turned))"
+                return "폰을 낮춰 가구 옆모습을 비춰 주세요. 의자는 좌석 높이쯤이에요 (\(turned))"
             }
             return "가구를 화면 가운데에 두고 둘레를 옆으로 천천히 돌아 주세요 (\(turned))"
         }
         if arc < config.enoughArcDeg {                       // 반 바퀴는 넘었고 한 바퀴는 아직 (벽에 붙은 가구면 여기까지)
             let side = turn(camera: camera)
             if side == .here {
-                return "이쪽이 아직 안 찍혔어요 — 천천히 움직이며 찍어 주세요 (\(turned))"
+                return "이쪽이 아직 안 찍혔어요. 천천히 움직이며 찍어 주세요 (\(turned))"
                     + (top < config.topShotsWanted ? ". 위에서 내려다본 사진도 필요해요 (\(looked))" : "")
             }
-            let go = side == .left ? "아직 안 찍힌 쪽이 있어요 — 왼쪽으로 더 돌아 주세요"
-                : side == .right ? "아직 안 찍힌 쪽이 있어요 — 오른쪽으로 더 돌아 주세요" : "한 바퀴를 마저 돌아 주세요"
+            let go = side == .left ? "아직 안 찍힌 쪽이 있어요. 왼쪽으로 더 돌아 주세요"
+                : side == .right ? "아직 안 찍힌 쪽이 있어요. 오른쪽으로 더 돌아 주세요" : "한 바퀴를 마저 돌아 주세요"
             return "\(go) (\(turned)). "
                 + (top < config.topShotsWanted ? "벽에 붙어 못 돌면 폰을 높이 들어 위에서 내려다봐 주세요 (\(looked))" : "벽에 붙어 못 돌면 여기서 끝내도 돼요")
         }

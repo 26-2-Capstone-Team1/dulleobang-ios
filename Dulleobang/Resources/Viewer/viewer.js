@@ -62,11 +62,14 @@ const objectMeshes = new Map(); // objectId → 화면에 그린 가구 (상자 
 const objectModels = new Map(); // objectId → { url, group } 방과 따로 온 가구 GLB (objects[].modelUrl)
 let scan = null;                // 지금 떠 있는 방 메시 { url, root }
 let sceneRemoved = new Set();   // 장면 파일에서 이미 빠져 있는 가구 (서버가 가구를 빼고 새로 만든 입주 예상 PLY · 장면)
+// 지금 여는 장면이 앞 장면을 치울 때까지 (앱은 loadScene 바로 뒤에 가구를 넣는다: 먼저 끝난 가구를 장면 정리가 지우지 않게)
+let sceneClear = Promise.resolve();
 let loadGen = 0;                // loadScene 이 겹쳐 불렸을 때 늦게 끝난 쪽을 버리기 위한 번호
 let sceneObjects = new Map();   // objectId → 지금 장면의 가구 정보 (가구 사진을 찍을 때 자리 · 크기)
 let mirrors = [];               // 지금 장면의 거울 (Reflector)
 let removedNow = new Set();     // 지금 화면에서 뺀 가구 (입주 예상 · 가구 빼기 미리보기)
 const furn = new Map();      // furnitureId → { root, pad, lines, label, dims }
+const furnLoading = new Map(); // furnitureId → 지금 불러오는 것의 표 (같은 가구를 연달아 넣거나, 불러오는 중에 빼면 앞의 것은 버린다)
 let selected = null;
 
 // ---------------------------------------------------------------- helpers
@@ -257,12 +260,15 @@ function clearRun(ax, az, bx, bz, m) {
 async function loadScene(p) {
   const gen = ++loadGen;
   const stale = () => gen !== loadGen;
+  let cleared;
+  sceneClear = new Promise((r) => { cleared = r; });
   try {
     const want = await sceneSource(p);                  // { kind: 'mesh' | 'splat' | 'points' | 'blockout', url }
     if (stale()) return;
     const keep = (want.kind === 'mesh' || want.kind === 'points') && !!scan && scan.url === want.url;   // 같은 방 메시 · 점구름은 다시 읽지 않는다 (지금 모습 ↔ 입주 예상)
     clearAll(keep);
     room = p.room;
+    cleared();
     sceneRemoved = new Set(p.sceneRemoved || []);
     const models = p.objectModels || {};                 // objectId → 방과 따로 온 가구 GLB 주소 (앱이 내려받아 둔 것)
     const objects = (p.objects || []).map((o) => (o.modelUrl || !models[o.objectId] ? o : { ...o, modelUrl: models[o.objectId] }));
@@ -315,11 +321,15 @@ async function loadScene(p) {
     post({ type: 'loaded' });
   } catch (e) {
     if (!stale()) post({ type: 'error', message: '3D 장면 로딩 실패: ' + (e?.message || e) });
+  } finally {
+    cleared();                                // (일찍 끝나도 기다리는 가구가 멈추지 않게)
   }
 }
 
 function clearAll(keepScan = false) {
-  for (const id of [...furn.keys()]) removeFurniture(id);
+  for (const id of [...furn.keys()]) removeFurniture(id, false);
+  // (불러오는 중인 가구는 여기서 버리지 않는다: 앱이 새 장면을 열자마자 넣은 가구일 수 있다. 앞 장면에서 시작한 것은
+  //  addFurniture 가 장면 번호(loadGen)로 걸러 낸다)
   clearGroup(overlay);
   disposeMirrors();
   clearGroup(world);
@@ -807,7 +817,10 @@ function adoptScanBounds() {
   const b = new THREE.Box3().setFromObject(target);
   if (b.isEmpty() || !Number.isFinite(b.min.x)) return;
   const v = (p) => ({ x: p.x, y: p.y, z: p.z });
-  room = { ...room, floorY: b.min.y, ceilingY: b.max.y, bboxMin: v(b.min), bboxMax: v(b.max) };
+  const dy = b.min.y - (room ? room.floorY : 0);
+  room = { ...room, floorY: b.min.y, ceilingY: b.max.y, bboxMin: v(b.min), bboxMax: v(b.max), adopted: true };
+  // 이미 놓은 가구는 새 바닥으로 함께 옮긴다: 바닥에서 띄운 높이(앱의 elevation)는 그대로
+  if (dy) for (const f of furn.values()) { f.root.position.y += dy; placeFloorMarks(f); }
   post({ type: 'bounds', min: room.bboxMin, max: room.bboxMax });
 }
 
@@ -1888,6 +1901,29 @@ function floorHit(e, y = room.floorY) {
   const p = new THREE.Vector3();
   return ray.ray.intersectPlane(floorPlane, p) ? p : null;
 }
+// 끌 때 쓸 수평면: 가구 밑면 → 윗면 → 바닥 순서로, 카메라 높이에서 30 cm 넘게 떨어져 있고 손가락이 닿는 첫 면
+// (밑면이면 가구가 손가락 밑에 그대로 따라온다). 카메라 높이에 가까운 면은 화면에서 납작해 손가락이 조금만 움직여도
+// 가구가 멀리 튄다 (1인칭으로 선반 높이를 볼 때). 모두 가까우면 닿는 면 가운데 카메라 높이에서 가장 먼 것.
+// 지평선 근처를 끌어도 clampToRoom 이 방 안에 붙잡는다
+function dragPlane(e, f) {
+  const y = f.root.position.y, cy = camera.position.y;
+  const cand = [y, y + f.dims.height, room.floorY];
+  let best = null;
+  for (const py of cand) {
+    const p = floorHit(e, py);
+    if (!p) continue;
+    if (Math.abs(cy - py) >= 0.3) return { planeY: py, p };
+    if (Math.abs(cy - py) >= 0.05 && (!best || Math.abs(cy - py) > Math.abs(cy - best.planeY))) best = { planeY: py, p };
+  }
+  return best;
+}
+// 방 범위 안으로 (지평선 근처를 끌어도 가구가 방 밖 멀리 날아가지 않게)
+function clampToRoom(p) {
+  if (!room?.bboxMin || !room?.bboxMax) return p;
+  p.x = Math.min(Math.max(p.x, room.bboxMin.x), room.bboxMax.x);
+  p.z = Math.min(Math.max(p.z, room.bboxMin.z), room.bboxMax.z);
+  return p;
+}
 function sendTransform(id, final) {
   const f = furn.get(id);
   if (!f) return;
@@ -1903,10 +1939,15 @@ document.addEventListener('pointerdown', (e) => {
   fingers.add(e.pointerId);
   const id = pickFurniture(e);
   if (id && id === selected && fingers.size === 1) {
-    const f = furn.get(id), p = floorHit(e, f.root.position.y);
-    drag = { id, pid: e.pointerId, off: p ? f.root.position.clone().sub(p) : new THREE.Vector3() };
-    controls.enabled = false;
-    e.stopPropagation();
+    const f = furn.get(id), hit = dragPlane(e, f);
+    if (hit) {
+      // 터치한 곳과 가구 중심의 차이를 지키며 끈다 (닿는 면이 없으면 끌지 않는다: 가구가 멀리 튀지 않게)
+      drag = { id, pid: e.pointerId, planeY: hit.planeY, off: f.root.position.clone().sub(hit.p) };
+      controls.enabled = false;
+      e.stopPropagation();
+    } else {
+      down = fingers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), id } : null;
+    }
   } else {
     down = fingers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), id } : null;
   }
@@ -1915,9 +1956,9 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.pid) return;
   const f = furn.get(drag.id);
-  const p = f ? floorHit(e, f.root.position.y) : null;
+  const p = f ? floorHit(e, drag.planeY) : null;
   if (p) {
-    p.add(drag.off);
+    clampToRoom(p.add(drag.off));
     f.root.position.set(snap(p.x, SNAP_POS), f.root.position.y, snap(p.z, SNAP_POS));   // 띄운 높이는 그대로 (높이는 앱의 위 · 아래 버튼)
     const now = performance.now();
     if (now - lastSent > 50) { lastSent = now; sendTransform(drag.id, false); }
@@ -1958,8 +1999,13 @@ function fitToDims(model, d) {
 }
 
 async function addFurniture(f) {
+  const token = { gen: loadGen };             // 이 장면에서 시작한 불러오기 (앞 장면 것은 끝나도 버린다)
+  furnLoading.set(f.id, token);               // (기다리는 동안 온 위치 · 높이도 받아 두고, 같은 가구를 다시 넣거나 빼면 이것은 버린다)
+  const live = () => furnLoading.get(f.id) === token && token.gen === loadGen;
   try {
-    removeFurniture(f.id);
+    await sceneClear;                         // 장면이 앞 장면을 다 치운 뒤에 놓는다
+    if (!live()) { if (furnLoading.get(f.id) === token) furnLoading.delete(f.id); return; }
+    removeFurniture(f.id, false);
     const root = new THREE.Group();
     root.userData.fid = f.id;
     let model;
@@ -1968,8 +2014,17 @@ async function addFurniture(f) {
     } else {
       const gltf = await (await gltfLoaderWithDecoders()).loadAsync(f.url);
       model = gltf.scene;
+      if (!live()) {                          // 그 사이 다시 넣었거나 뺐거나 장면이 바뀌었다
+        if (furnLoading.get(f.id) === token) furnLoading.delete(f.id);
+        disposeTree(model);
+        return;
+      }
       fitToDims(model, f.dims);
     }
+    furnLoading.delete(f.id);
+    // 불러오는 동안 앱이 보낸 마지막 위치 · 높이 (옮기기 · 높이 버튼 · 새 천장에 맞춘 높이)가 있으면 그것으로
+    const pend = token.pending;
+    if (pend) Object.assign(f, { x: pend.x, z: pend.z, yaw: pend.yaw, ...(typeof pend.elevation === 'number' ? { elevation: pend.elevation } : {}) });
     root.add(model);
     const pad = new THREE.Mesh(
       new THREE.PlaneGeometry(f.dims.width, f.dims.depth),
@@ -1989,8 +2044,15 @@ async function addFurniture(f) {
     shadow.rotation.x = -Math.PI / 2;
     const stem = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -1, 0)]),
                                 new THREE.LineBasicMaterial({ color: GREEN, transparent: true, opacity: 0.7 }));
+    // 바닥 표시는 고르는 대상이 아니다: 띄운 가구 밑 바닥을 탭하면 걸어가기 · 둘러보기 (가구는 제 높이에서 고른다)
+    shadow.raycast = () => {};
+    stem.raycast = () => {};
     root.add(pad, lines, lb, shadow, stem);
-    root.position.set(f.x, (room ? room.floorY : 0) + (f.elevation || 0), f.z);
+    // 띄운 높이는 천장 아래로 (불러오는 사이 뷰어가 방 메시에서 바닥 · 천장을 다시 잡았을 수 있다; 앱도 같은 식으로 맞춘다)
+    // (방 구조가 없는 매물에서 아직 방 메시로 천장을 못 잡았으면 어림 천장이라 깎지 않는다: 앱이 .bounds 때 맞춘다)
+    const guessCeil = !room || (room.hasGeometry === false && !room.adopted);
+    const maxLift = guessCeil ? Infinity : Math.max(0, room.ceilingY - room.floorY - f.dims.height);
+    root.position.set(f.x, (room ? room.floorY : 0) + Math.min(Math.max(0, f.elevation || 0), maxLift), f.z);
     root.rotation.y = (f.yaw || 0) * D2R;
     furnGroup.add(root);
     furn.set(f.id, { root, pad, lines, label: lb, dims: f.dims, shadow, stem });
@@ -1998,6 +2060,7 @@ async function addFurniture(f) {
     select(f.id);
     post({ type: 'furnitureLoaded', id: f.id });
   } catch (e) {
+    if (furnLoading.get(f.id) === token) furnLoading.delete(f.id);
     post({ type: 'error', message: '가구 모델 로딩 실패: ' + (e?.message || e) });
   }
 }
@@ -2016,7 +2079,11 @@ function setFurnitureState(id, ok) {
 // elevation: 바닥에서 가구 밑면까지 (m). 없으면 지금 높이 그대로
 function setFurnitureTransform(id, x, z, yaw, elevation) {
   const f = furn.get(id);
-  if (!f) return;
+  if (!f) {
+    const t = furnLoading.get(id);              // 아직 불러오는 중: 다 불러온 뒤에 적용한다
+    if (t) t.pending = { x, z, yaw, elevation: typeof elevation === 'number' ? elevation : t.pending?.elevation };
+    return;
+  }
   const floor = room ? room.floorY : 0;
   const y = typeof elevation === 'number' ? floor + elevation : f.root.position.y;
   f.root.position.set(x, y, z);
@@ -2035,7 +2102,8 @@ function placeFloorMarks(f) {
   f.stem.scale.y = Math.max(lift, 1e-3);
 }
 
-function removeFurniture(id) {
+function removeFurniture(id, cancelLoad = true) {
+  if (cancelLoad) furnLoading.delete(id);     // 불러오는 중이면 그것도 버린다 (앱이 뺀 경우)
   const f = furn.get(id);
   if (!f) return;
   removeLabels(f.root);

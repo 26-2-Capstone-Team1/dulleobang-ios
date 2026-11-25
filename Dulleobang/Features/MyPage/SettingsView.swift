@@ -14,7 +14,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("RoomPlan 으로 벽·문·창 함께 스캔", isOn: $useRoomPlan)
+                Toggle("RoomPlan 으로 벽, 문, 창 함께 스캔", isOn: $useRoomPlan)
                     .disabled(!RoomPlanController.isSupported)
                 Toggle("촬영 중 초점 고정 (끄면 계속 자동 초점)", isOn: $lockFocus)
                 Toggle("어두우면 손전등 자동으로 켜기", isOn: $autoTorch)
@@ -28,8 +28,8 @@ struct SettingsView: View {
 
             Section {
                 Picker("1인칭 조작", selection: $walkScheme) {
-                    Text("기본: 드래그로 둘러보기 · 두 손가락으로 걷기").tag("A")
-                    Text("조이스틱: 왼쪽 엄지로 걷기 · 오른쪽으로 둘러보기").tag("B")
+                    Text("기본 (드래그로 둘러보기, 두 손가락으로 걷기)").tag("A")
+                    Text("조이스틱 (왼쪽 엄지로 걷기, 오른쪽으로 둘러보기)").tag("B")
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
