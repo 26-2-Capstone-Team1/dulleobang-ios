@@ -16,12 +16,12 @@ struct LoginView: View {
                 LogoView(size: 16)
                 Spacer()
                 Button { showSettings = true } label: {
-                    Image(systemName: "gearshape").font(.body).foregroundStyle(DB.faint).padding(8)
+                    Image(systemName: "gearshape").font(.body).foregroundStyle(DB.faint).padding(DB.Space.s)
                 }
                 .accessibilityLabel("설정")
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, DB.Space.xl)
+            .padding(.top, DB.Space.s)
 
             Spacer()
             HouseIllustration().frame(width: 164, height: 164)
@@ -29,29 +29,29 @@ struct LoginView: View {
                 .font(.title3.weight(.bold))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(DB.ink)
-                .padding(.top, 28)
+                .padding(.top, DB.Space.xxxl)
             Text("3D 로 둘러보고, 내 가구를 실제 크기로 놓아 보세요")
                 .font(.subheadline)
                 .foregroundStyle(DB.sub)
-                .padding(.top, 8)
+                .padding(.top, DB.Space.s)
             Spacer()
 
-            VStack(spacing: 12) {
+            VStack(spacing: DB.Space.m) {
                 Button { startSocial(.kakao) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DB.Space.s) {
                         if socialBusy == .kakao { ProgressView() } else { Image(systemName: "message.fill") }
                         Text("카카오로 시작하기")
                     }
                     .font(.body.weight(.bold))
-                    .foregroundStyle(Color.black.opacity(0.85))
+                    .foregroundStyle(DB.kakaoInk)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(DB.kakao, in: RoundedRectangle(cornerRadius: 12))
+                    .background(DB.kakao, in: RoundedRectangle(cornerRadius: DB.Radius.m))
                 }
                 .buttonStyle(.plain)
 
                 Button { startSocial(.google) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DB.Space.s) {
                         if socialBusy == .google {
                             ProgressView()
                         } else {
@@ -61,13 +61,13 @@ struct LoginView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DB.line))
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: DB.Radius.m))
+                    .overlay(RoundedRectangle(cornerRadius: DB.Radius.m).stroke(DB.line))
                 }
                 .buttonStyle(.plain)
 
                 Button { showEmail = true } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DB.Space.s) {
                         Image(systemName: "envelope.fill")
                         Text("이메일로 시작하기")
                     }
@@ -75,13 +75,13 @@ struct LoginView: View {
                     .foregroundStyle(DB.ink)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(DB.field, in: RoundedRectangle(cornerRadius: 12))
+                    .background(DB.field, in: RoundedRectangle(cornerRadius: DB.Radius.m))
                 }
                 .buttonStyle(.plain)
 
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 28)
+            .padding(.horizontal, DB.Space.xxl)
+            .padding(.bottom, DB.Space.xxxl)
         }
         .background(Color.white.ignoresSafeArea())
         .sheet(isPresented: $showEmail) {
@@ -91,7 +91,7 @@ struct LoginView: View {
         .overlay(alignment: .top) {                          // "로그인이 만료되었습니다" 같은 안내
             if let t = session.toast {
                 ToastView(text: t)
-                    .padding(.top, 56)
+                    .padding(.top, DB.minTap + DB.Space.m)
                     .task(id: t) {
                         try? await Task.sleep(for: .seconds(3))
                         if session.toast == t { session.toast = nil }
@@ -151,7 +151,7 @@ struct EmailAuthSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: DB.Space.xl) {
                     Picker("방식", selection: $mode) {
                         ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
@@ -174,13 +174,13 @@ struct EmailAuthSheet: View {
                             Text("비밀번호가 서로 다릅니다").font(.caption).foregroundStyle(DB.danger)
                         }
                         FieldBlock(title: "이름") { DBTextField(placeholder: "화면에 보일 이름", text: $name) }
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: DB.Space.m) {
                             CheckRow(label: "서비스 이용약관 (필수)", checked: terms) { terms.toggle() }
-                            CheckRow(label: "개인정보 수집·이용 동의 (필수)", checked: privacy) { privacy.toggle() }
+                            CheckRow(label: "개인정보 수집 및 이용 동의 (필수)", checked: privacy) { privacy.toggle() }
                         }
                     }
                 }
-                .padding(24)
+                .padding(DB.Space.xxl)
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
@@ -191,8 +191,8 @@ struct EmailAuthSheet: View {
                 }
                 .buttonStyle(.dbPrimary)
                 .disabled(!canSubmit)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 8)
+                .padding(.horizontal, DB.Space.xxl)
+                .padding(.vertical, DB.Space.s)
                 .background(Color.white)
             }
             .navigationTitle("이메일로 시작하기")
@@ -238,9 +238,9 @@ struct DBSecureField: View {
             .autocorrectionDisabled()
             .textContentType(isNew ? .newPassword : .password)
             .font(.body)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, DB.Space.l)
             .frame(height: 50)
-            .background(DB.field, in: RoundedRectangle(cornerRadius: 12))
+            .background(DB.field, in: RoundedRectangle(cornerRadius: DB.Radius.m))
     }
 }
 
@@ -261,7 +261,7 @@ struct HouseIllustration: View {
                     .foregroundStyle(DB.accent)
                     .padding(s * 0.06)
                     .background(Color.white, in: Circle())
-                    .shadow(color: Color.black.opacity(0.12), radius: 6, y: 3)
+                    .dbShadow(.pin)
                     .offset(x: s * 0.3, y: s * 0.28)
             }
             .frame(width: s, height: s)
