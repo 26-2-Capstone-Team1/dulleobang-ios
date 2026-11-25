@@ -43,6 +43,12 @@ enum AssetCache {
         return ViewerAssetHandler.assetURL(name)
     }
 
+    /// 작은 JSON 파일(거울 mirror.json 등)을 같은 방식으로 받아 내용을 돌려준다
+    static func data(for uri: String) async throws -> Data {
+        let url = try await viewerURL(for: uri, defaultExt: "json")
+        return try Data(contentsOf: dir.appendingPathComponent((url as NSString).lastPathComponent))
+    }
+
 
     static func clear() {
         try? FileManager.default.removeItem(at: dir)
