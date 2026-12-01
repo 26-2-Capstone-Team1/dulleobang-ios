@@ -1633,8 +1633,6 @@ function walkTargetFrom(e) {
   if (!room) return null;
   setRay(e);
   const o = ray.ray.origin, d = ray.ray.direction;
-  const hl = Math.hypot(d.x, d.z);
-  const hx = hl > 1e-6 ? d.x / hl : 0, hz = hl > 1e-6 ? d.z / hl : 0;
   const boxes = obstacleBoxes(), foot = fp.foot ?? room.floorY;
   for (let t = 0.15; t < 25; t += 0.02) {
     const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
@@ -1642,8 +1640,8 @@ function walkTargetFrom(e) {
     if (y >= room.ceilingY - 0.02) return null;                 // 천장
     const f = floorAt(x, z);
     if (y <= f + 0.01) return Math.abs(f - foot) <= 0.3 ? { x, z, kind: 'floor' } : null;   // 위를 향한 면이고 바닥 ±30 cm 면 바닥
-    const wallHit = isWallAt(x, z) && y > f + 0.05;
-    if (wallHit || inBoxes(boxes, x, y, z)) return { x: x - hx * 0.5, z: z - hz * 0.5, kind: wallHit ? 'wall' : 'furniture' };
+    // 벽이나 가구를 먼저 맞히면 걷지 않는다. 탭 이동은 바닥을 눌렀을 때만
+    if ((isWallAt(x, z) && y > f + 0.05) || inBoxes(boxes, x, y, z)) return null;
   }
   return null;
 }
@@ -1872,6 +1870,10 @@ function onTap(e, fid) {
   if (dbl) { toggleModeAt(e); return; }
   if (fid) { select(fid); return; }
   select(null);
+  if (mode === 'walk' && !fp.stick) {
+    const t = walkTargetFrom(e);
+    if (t) walkTo(t);
+  }
 }
 
 // ---------------------------------------------------------------- furniture
