@@ -261,7 +261,7 @@ enum FurnitureAPI {
     }
     /// 내가 촬영한 방의 가구를 내 가구로 가져온다 .
     /// 서버는 그 가구의 GLB(objects[].modelUri, 없으면 치수 상자)와 치수를 내 가구로 복사하고, 같은 가구는 한 번만 만든다.
-    /// 백엔드 연결 전이라 경로 · 본문은 앱이 먼저 정한 것 (README)
+    /// 서버에 아직 없으면(404) 부르는 쪽이 넘어간다
     static func importFromSpace(listingId: String, objects: [SceneObject], names: [String: String]) async throws {
         let items = objects.map {
             ObjectImportRequest.Item(objectId: $0.objectId, name: names[$0.objectId] ?? Fmt.objectLabel($0.category),
@@ -340,7 +340,7 @@ enum AssetAPI {
 /// 사진 한 장으로 가구 3D 만들기 (온라인 가구 · SAM 3D)
 ///  - 생성 POST /furniture/sam3d-jobs {name, image(칠한 가구만 남긴 RGBA PNG data URL), dimensions} → 202 {studioJobId}
 ///  - 저장 POST /furniture/sam3d-imports {studioJobId, name, category}
-///  - 상태 GET /furniture/sam3d-jobs/{studioJobId} 는 아직 정해지지 않아 앱이 먼저 정한 경로 (없으면 '저장해 보기')
+///  - 상태 GET /furniture/sam3d-jobs/{studioJobId}
 enum Sam3DAPI {
     /// 3D 만들기 시작 : POST /furniture/sam3d-jobs, JSON {name, image, dimensions} + Idempotency-Key → 202 {studioJobId}.
     /// cutout = 칠한 가구만 남긴 RGBA PNG (BrushMask.cutoutPNG), dims = 미터. 종류는 저장(sam3d-imports) 때 보낸다
@@ -392,10 +392,10 @@ enum ChatAPI {
 enum JobAPI {
     static func get(_ jobId: String) async throws -> AIJob { try await APIClient.shared.get("ai-jobs/\(jobId)") }
 
-    /// 작업 취소: POST /api/v1/ai-jobs/{id}/cancel . 대기열에 머문 작업을 정리해
+    /// 작업 취소. POST /api/ai-jobs/{id}/cancel . 대기열에 머문 작업을 정리해
     /// 같은 대상을 다시 올리거나(409 ACTIVE_JOB_EXISTS) 사용자당 동시 작업 3개 자리를 비운다
     static func cancel(_ jobId: String) async throws {
-        let _: Empty = try await APIClient.shared.post("v1/ai-jobs/\(jobId)/cancel")
+        let _: Empty = try await APIClient.shared.post("ai-jobs/\(jobId)/cancel")
     }
 
     /// COMPLETED / FAILED 까지 폴링. 백엔드가 push 를 붙이면 이 함수만 교체하면 된다.

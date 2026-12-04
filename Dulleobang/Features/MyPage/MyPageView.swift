@@ -2,14 +2,13 @@ import PhotosUI
 import SwiftUI
 
 /// 마이페이지 :
-/// 프로필(이름 · 역할) · 알림 · 설정 / 바로가기 3칸(관심 매물 · 내 가구 · 올린 매물) · 내 가구로 맞는 방 찾기 / [중개사 메뉴] / 문의하기 · 중개사 신청하기 · 앱 버전 · 로그아웃
+/// 프로필(이름 · 역할) · 알림 · 설정 / 바로가기 3칸(관심 매물 · 내 가구 · 올린 매물) / [중개사 인증 정보 보기 한 줄] / 문의하기 · 중개사 신청하기 · 앱 버전 · 로그아웃
 struct MyPageView: View {
     var body: some View { TabStack { MyPageContent() } }
 }
 
 private struct MyPageContent: View {
     @EnvironmentObject private var session: Session
-    @Environment(\.navigate) private var navigate
     @State private var myCount: Int?
     @State private var furnitureCount: Int?
     @State private var confirmLogout = false
@@ -21,11 +20,10 @@ private struct MyPageContent: View {
             VStack(alignment: .leading, spacing: DB.Space.l) {
                 header
                 shortcutTiles
-                CompareBanner(title: "내 가구로 맞는 방 찾기", subtitle: "관심 매물에 내 가구를 자동으로 놓아 비교해요")
 
                 if let agent = session.agent {
                     if agent.isApproved {
-                        brokerCard(agent)
+                        brokerRow
                     } else if agent.isPending {
                         statusCard(title: "중개사 인증 심사 중", message: "제출한 서류를 확인하고 있습니다. 승인되면 올린 매물에 ‘인증 중개사’ 표시가 붙어요.",
                                    color: DB.accent)
@@ -152,28 +150,24 @@ private struct MyPageContent: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// 초록 "중개사 메뉴" 카드
-    private func brokerCard(_ a: AgentProfile) -> some View {
-        VStack(alignment: .leading, spacing: DB.Space.s) {
-            HStack {
-                Text("중개사 메뉴").font(.headline.weight(.bold)).foregroundStyle(DB.accent)
-                Spacer()
-                Button("매물 등록") { navigate(.register) }.buttonStyle(.dbPill(filled: true))
+    /// '매물 등록' 버튼은 홈의 매물 등록과, '내가 올린 매물 보기' 는 위 바로가기 '올린 매물' 과 겹쳐 뺐다)
+    private var brokerRow: some View {
+        NavigationLink(value: AppRoute.agentInfo) {
+            HStack(spacing: DB.Space.s) {
+                Image(systemName: "checkmark.seal.fill")
+                    .foregroundStyle(DB.accent)
+                    .accessibilityHidden(true)
+                Text("중개사 인증 정보 보기").font(.subheadline.weight(.semibold)).foregroundStyle(DB.ink)
+                Spacer(minLength: DB.Space.s)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(DB.faint)
             }
-            Text("\(a.officeName ?? "중개사무소") 정보로 인증을 받았습니다.").font(.caption).foregroundStyle(DB.sub)
-            VStack(spacing: 0) {
-                NavigationLink(value: AppRoute.agentInfo) { NavRowLabel(title: "중개사 인증 정보 보기") }
-                Divider().padding(.horizontal, DB.Space.l)
-                NavigationLink(value: AppRoute.myListings) {
-                    NavRowLabel(title: "내가 올린 매물 보기", value: myCount.map { "\($0)개" }, valueColor: DB.accent)
-                }
-            }
-            .buttonStyle(.plain)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: DB.Radius.m))
+            .padding(.horizontal, DB.Space.l)
+            .frame(minHeight: DB.minTap + DB.Space.xs)
+            .background(DB.accentSoft, in: RoundedRectangle(cornerRadius: DB.Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: DB.Radius.m).stroke(DB.accentLine))
+            .contentShape(Rectangle())
         }
-        .padding(DB.Space.l)
-        .background(DB.accentSoft, in: RoundedRectangle(cornerRadius: DB.Radius.l))
-        .overlay(RoundedRectangle(cornerRadius: DB.Radius.l).stroke(DB.accentLine))
+        .buttonStyle(.plain)
     }
 
     private func statusCard(title: String, message: String, color: Color) -> some View {
@@ -495,7 +489,7 @@ struct MyListingsView: View {
                 ForEach(items) { l in
                     VStack(alignment: .leading, spacing: DB.Space.xs) {
                         ListingRow(listing: l)
-                        StatusBadge(status: l.space3DInfo?.status).padding(.leading, ListingRow.thumb + DB.Space.m)
+                        StatusBadge(listing: l).padding(.leading, ListingRow.thumb + DB.Space.m)
                     }
                     .padding(.vertical, DB.Space.m)
                     Divider()

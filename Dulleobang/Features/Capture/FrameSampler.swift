@@ -117,7 +117,7 @@ struct FrameSampler {
             if spanM < minSpanM {
                 return "벽을 따라 걸으면서 찍어 주세요 (이동 범위 \(String(format: "%.1f", spanM))/\(String(format: "%.0f", minSpanM)) m)"
             }
-            if turnHeavy { return "팁: 제자리에서 돌기보다 벽을 바라보며 옆으로 걸으면 3D 가 더 선명해요" }
+            if turnHeavy { return "벽을 바라보며 옆으로 걸으면 제자리에서 돌 때보다 3D 가 더 선명해요" }
             if covered < Self.yawBinCount { return "아직 비추지 않은 방향이 있어요 (\(covered)/\(Self.yawBinCount))" }
             if let floor = floorCoverage, floor < floorTarget {
                 return "이제 폰을 아래로 30~45° 기울여 걸어온 길의 바닥을 찍어 주세요 (바닥 \(Int((floor * 100).rounded()))%)"
@@ -127,7 +127,7 @@ struct FrameSampler {
             }
             if let prompt = coveragePrompt { return prompt }                 // 벽 · 바닥 중 덜 찍힌 곳 (첫 바퀴 뒤)
             if furnitureMissing > 0 {
-                return "가구 \(furnitureMissing)개는 아직 전체 사진이 없어요. 위 목록의 회색 가구를 하나씩 전체가 한 화면에 들어오게 찍어 주세요 (일부가 가려져도 괜찮아요)"
+                return "가구 \(furnitureMissing)개는 아직 전체 사진이 없어요. 왼쪽 위 가구 표시를 누르면 어떤 가구인지 보여요. 하나씩 전체가 한 화면에 들어오게 찍어 주세요 (일부가 가려져도 괜찮아요)"
             }
             if !coverageKnown, kept < goodFrames { return "좋아요. 방을 한 바퀴 더 천천히 둘러보면 더 선명해져요 (\(kept)/\(goodFrames)장)" }   // 커버리지를 모를 때만 (LiDAR 없는 기기)
             if furnitureFewViews > 0 {
@@ -145,6 +145,7 @@ enum CaptureAlert: String, CaseIterable, Equatable {
     case trackingLost        // 위치 추적이 끊김
     case tooDark             // tooFast 와 같은 조건인데 셔터가 길다(어둡다) → "불을 켜거나" 를 덧붙인다
     case tooFast             // 너무 빨리 돌리거나 움직여서 흔들림
+    case manyBlurry          // 최근 10초 동안 저장하려던 사진의 35 % 넘게 흔들려 버려짐 . 순간 경고(tooFast)가 깜빡이고 지나가도 남는다
     case featureless         // 무늬 없는 면(흰 벽 · 화이트보드)만 화면에 가득
     case tooClose            // 벽 · 물체에 너무 가까움
     case standingStill       // 제자리에서 돌리기만 함 (방 촬영)
@@ -156,10 +157,11 @@ enum CaptureAlert: String, CaseIterable, Equatable {
         case .trackingLost: return "위치를 놓쳤어요"
         case .tooDark: return "어두워서 사진이 흔들려요"
         case .tooFast: return "너무 빨라서 사진이 흔들려요"
+        case .manyBlurry: return "흔들린 사진이 많아요"
         case .featureless: return "무늬 없는 면만 보여요"
         case .tooClose: return "너무 가까워요"
         case .standingStill: return "제자리에서만 찍고 있어요"
-        case .lowPosture: return "낮은 자세로 오래 찍고 있어요"
+        case .lowPosture: return "낮은 자세로 찍고 있어요"
         case .floorMissing: return "바닥이 거의 안 찍혔어요"
         }
     }
@@ -169,10 +171,11 @@ enum CaptureAlert: String, CaseIterable, Equatable {
         case .trackingLost: return "조금 뒤로 가서 방금 찍은 곳을 천천히 다시 비춰 주세요"
         case .tooDark: return "불을 켜거나 더 천천히 움직여 주세요"
         case .tooFast: return "천천히 움직여 주세요. 많이 흔들린 사진은 저장하지 않아요"
-        case .featureless: return "가구 · 문 · 모서리가 함께 보이게 조금 물러나 비춰 주세요"
+        case .manyBlurry: return "걸음을 줄이고, 돌 때는 더 천천히 돌아 주세요. 흔들린 사진은 저장하지 않아요"
+        case .featureless: return "가구나 문, 모서리가 함께 보이게 조금 물러나 비춰 주세요"
         case .tooClose: return "한 걸음 물러나 넓게 비춰 주세요"
         case .standingStill: return "방을 따라 한 바퀴 걸으면서 찍어야 3D가 선명하게 나와요"
-        case .lowPosture: return "책상 밑은 잠깐만 비추고, 일어서서 찍어 주세요"
+        case .lowPosture: return "쪼그려 앉거나 책상 밑은 찍지 않아도 돼요. 일어서서 찍어 주세요"
         case .floorMissing: return "폰을 아래로 30~45° 기울여 걸어온 길의 바닥이 화면 절반쯤 보이게 찍어 주세요"
         }
     }
@@ -182,6 +185,7 @@ enum CaptureAlert: String, CaseIterable, Equatable {
         case .trackingLost: return "location.slash.fill"
         case .tooDark: return "lightbulb.fill"
         case .tooFast: return "tortoise.fill"
+        case .manyBlurry: return "tortoise"
         case .featureless: return "square.dashed"
         case .tooClose: return "hand.raised.fill"
         case .standingStill: return "figure.walk"
@@ -198,14 +202,20 @@ enum CaptureAlert: String, CaseIterable, Equatable {
         switch self {
         case .trackingLost: return 0.5
         case .tooDark, .tooFast: return 0.4
-        case .featureless, .tooClose, .standingStill: return 1.0
-        case .lowPosture: return 8.0                       // 책상 밑을 잠깐 비추는 것은 괜찮다. 오래 낮게 찍을 때만
+        case .featureless, .tooClose, .standingStill, .manyBlurry: return 1.0
+        case .lowPosture: return 5.0
         case .floorMissing: return 6.0                     // 안내 문구를 보고 폰을 기울일 시간을 준다
         }
     }
 
     /// 조건이 사라지고 이만큼(초) 지나야 내린다
-    var offDelay: Double { self == .standingStill || self == .floorMissing || self == .lowPosture ? 2.0 : 1.0 }
+    var offDelay: Double {
+        switch self {
+        case .standingStill, .floorMissing, .lowPosture: return 2.0
+        case .manyBlurry: return 3.0                       // 천천히 걷기 시작해도 비율이 바로 내려가지 않으니 조금 더 보여 준다
+        default: return 1.0
+        }
+    }
 }
 
 /// 촬영 중 실시간 점검. CaptureRecorder 가 폴링(10 Hz)마다 update 를 부른다. ARKit 에 의존하지 않는 순수 로직이라 테스트 가능.
@@ -234,6 +244,9 @@ struct CaptureCoach {
         var turnHeavyMinDeg = 90.0       // 최근 창(stillWindowS)에서 이만큼 넘게 돌았는데
         var turnHeavyCmPerDeg = 0.5      // 1° 돌 때 이만큼(cm)도 안 움직였으면 '옆으로 걸으면 더 선명해요' 팁
         var recentWalkM = 0.5            // 최근 창에서 이만큼 움직였으면 지금 걷는 중으로 본다
+        var blurWindowS = 10.0           // 흔들려 버린 사진 비율을 이 시간(초) 동안 센다
+        var blurMinAttempts = 8          // 그동안 저장하려던 사진이 이보다 적으면 판단하지 않는다
+        var blurAlertShare = 0.35        // 이 비율 이상이 흔들려 버려지면 '흔들린 사진이 많아요'
         var lowAboveFloorM: Float = 0.95 // 카메라가 바닥에서 이보다 낮으면 낮은 자세 (서서 들면 보통 1.2~1.5 m)
         var lowBelowStartM: Float = 0.35 // 바닥 높이를 아직 모를 때: 촬영을 시작한 높이보다 이만큼 낮으면 낮은 자세
         var fallbackExposureS = 1.0 / 60 // 셔터 시간을 모를 때
@@ -304,6 +317,7 @@ struct CaptureCoach {
     private var exposureEMA = 0.0            // 셔터 시간(초), 평활 → tooFast 를 tooDark 로 보여 줄지
     private var isoEMA: Double?              // ISO, 평활 (모르면 nil)
     private var window: [(time: Double, xz: SIMD2<Float>, heading: Double)] = []   // 최근 stillWindowS 초 (추적 정상일 때만)
+    private var attempts: [(time: Double, blurry: Bool)] = []   // 최근 blurWindowS 초 동안 저장할 차례였던 폴링 (흔들려 버렸는지)
     private var onSince: [CaptureAlert: Double] = [:]
     private var offSince: [CaptureAlert: Double] = [:]
     private var active: Set<CaptureAlert> = []
@@ -356,6 +370,20 @@ struct CaptureCoach {
     }
 
     // MARK: 흔들림
+
+    /// CaptureRecorder 가 저장할 차례였던 폴링마다 알려 준다 (흔들려서 버렸으면 blurry). 다음 update 부터 비율을 본다
+    mutating func noteSaveAttempt(time: Double, blurry: Bool) {
+        attempts.append((time: time, blurry: blurry))
+        let keep = config.blurWindowS
+        attempts.removeAll { time - $0.time > keep }
+    }
+
+    /// 최근 blurWindowS 초 동안 저장하려던 사진 중 흔들려 버린 비율. 적게 모였으면 nil
+    func recentBlurryShare(at t: Double) -> Double? {
+        let recent = attempts.filter { t - $0.time <= config.blurWindowS }
+        guard recent.count >= config.blurMinAttempts else { return nil }
+        return Double(recent.filter { $0.blurry }.count) / Double(recent.count)
+    }
 
     private mutating func updateMotion(_ s: Sample) {
         // 추적이 불안정할 때의 포즈는 튈 수 있어 속도를 재지 않고, 다시 정상이 되면 새로 시작한다
@@ -452,6 +480,7 @@ struct CaptureCoach {
         if blurPx >= config.warnBlurPx || (s.tracking == .limited && s.reason == .excessiveMotion) {
             c.insert(.tooFast)                               // 어두우면 update() 에서 tooDark 로 보여 준다
         }
+        if let share = recentBlurryShare(at: s.time), share >= config.blurAlertShare { c.insert(.manyBlurry) }
         let pitch = Self.pitchDeg(s.transform)
         let lookingDown = pitch < config.lookingDownDeg
         let lookingUp = pitch > config.lookingUpDeg
@@ -764,6 +793,8 @@ struct CaptureCoach {
 /// 벽에 붙은 가구는 한 바퀴를 돌 수 없어서 아무리 찍어도 12/12 가 안 됐다 → 반 바퀴(180°)를 이어서 돌기 + 위에서 내려다보기를 목표로 했다.
 /// 15° 한 칸은 놓쳐도 됨)로. 벽에 붙은 가구는 반 바퀴(wallArcDeg)를 넘기면 '여기서 끝내도 돼요' 라고 안내한다 (원은 다 차지 않는다).
 /// 이어진 것으로 본다 (viewAngles · measure). 아직 안 찍힌 쪽이 왼쪽인지 오른쪽인지도 알려 준다 (turn)
+/// 그 촬영본은 사진 127장 중 114장이 내려다본 것이었는데 한 바퀴로 쳐 줬다 → 둘레(한 바퀴)는 **옆모습**(가구 가운데를 sideMaxElevationDeg 이하 높이에서 본 사진)만으로 센다.
+/// 폰을 높이 든 채로 돌면 '폰을 낮춰 옆모습을' 이라고 안내하고, 위에서 내려다보기는 한 바퀴를 마친 뒤에 따로 센다 (topShots)
 struct ObjectOrbitTracker {
     struct Config {
         var binDeg: Double = 15              // 사진 한 장이 덮는 폭 (그 방향 ±7.5°)

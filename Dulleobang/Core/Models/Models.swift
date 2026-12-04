@@ -169,6 +169,15 @@ struct Listing: Codable, Identifiable, Hashable {
     var space3DInfo: Space3DInfo? = nil
 
     var isSpaceReady: Bool { space3DInfo?.status == "COMPLETED" }
+    /// 3D 를 만드는 중 (대기 포함). 실서버는 space3DInfo.status 를 NONE, COMPLETED 로만 주고, 만드는 동안에는 jobId(서버의 activeJobId,
+    /// 작업이 끝나거나 실패, 취소되면 서버가 지운다)를 붙인다. 데모 서버는 QUEUED, RUNNING 으로 준다
+    var isSpaceGenerating: Bool {
+        switch space3DInfo?.status ?? "NONE" {
+        case "QUEUED", "RUNNING": return true
+        case "NONE": return space3DInfo?.jobId != nil
+        default: return false
+        }
+    }
     var coverUri: String? { thumbnailUri ?? imageUris?.first }
     var photoUris: [String] {
         if let imgs = imageUris, !imgs.isEmpty { return imgs }
@@ -397,7 +406,7 @@ struct MirrorPlane: Codable, Hashable {
     }
 }
 
-/// POST /furniture/object-imports — 내가 촬영한 방에서 개인 가구로 정한 가구를 내 가구로 가져온다
+/// POST /furniture/object-imports. 내가 촬영한 방에서 개인 가구로 정한 가구를 내 가구로 가져온다
 struct ObjectImportRequest: Codable {
     struct Item: Codable { var objectId: String; var name: String; var category: String }
     var listingId: String
@@ -865,6 +874,9 @@ struct Placement: Codable, Identifiable, Hashable {
     var rotation: Rotation
     var isPlaceable: Bool?
     var collisions: [CollisionInfo]?
+    /// 이 가구를 받친 가구 id (책상 위 스탠드 → 책상). 바닥 · 띄워 둔 가구는 없음 — 키도 쓰지 않는다 .
+    /// 숫자 id 로 와도 받는다
+    @FlexibleOptionalID var supportedBy: String? = nil
 }
 
 struct PlacementsRequest: Codable { var placements: [Placement] }
