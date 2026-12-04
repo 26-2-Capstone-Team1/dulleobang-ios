@@ -185,6 +185,17 @@ final class SpaceViewerModel: ObservableObject {
     var isMovein: Bool { if case .movein = stateKind { return true } else { return false } }
     func describe(_ item: PlacedItem) -> String { CollisionChecker.describe(item.collisions, names: names) }
 
+    /// 고른 가구 카드의 높이 줄. 다른 가구 위에 얹힌 가구는 무엇 위인지 쓴다
+    func heightText(_ item: PlacedItem) -> String {
+        Self.heightText(elevation: item.elevation, supportName: nil)
+    }
+
+    nonisolated static func heightText(elevation: Double, supportName: String?) -> String {
+        if elevation < 0.005 { return "바닥에 놓음" }
+        if let supportName { return "\(supportName) 위에 얹음" }
+        return "바닥에서 \(Int((elevation * 100).rounded()))cm 띄움"
+    }
+
     /// 1인칭 눈높이 바의 최대값: 천장 − 0.15 m (방 높이를 모르면 2.4 m 천장으로 본다)
     var eyeHeightMax: Double { room.map { max(0.5, $0.ceilingY - $0.floorY - 0.15) } ?? 2.25 }
 

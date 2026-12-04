@@ -54,10 +54,6 @@ private struct HomeContent: View {
                     }
                 }
 
-                CompareBanner()                         // 둘러방만의 기능: 내 가구가 들어가는 방 찾기
-                    .padding(.horizontal, DB.Space.xl)
-                    .padding(.top, DB.Space.xxl)
-
                 VStack(alignment: .leading, spacing: DB.Space.m) {
                     HStack {
                         Text("새로 올라온 매물").font(.title3.weight(.bold)).foregroundStyle(DB.ink)
