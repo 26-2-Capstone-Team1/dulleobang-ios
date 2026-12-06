@@ -105,6 +105,12 @@ final class ViewerController: ObservableObject {
     }
 
     private func receive(_ body: Any) {
+        if let d = body as? [String: Any], d["type"] as? String == "contextLost" {
+            // 웹킷 GPU 프로세스가 끊겨 WebGL 문맥을 잃었다 . 웹 프로세스가 죽었을 때와 같이 뷰어를 새로 띄우고
+            // 장면은 받은 쪽(.crashed)이 다시 연다. 이미 다시 띄우는 중이면(준비 전) 그대로 둔다
+            if isReady { webContentDidTerminate() }
+            return
+        }
         guard let ev = ViewerEvent(body) else { return }
         if case .ready = ev {
             isReady = true
