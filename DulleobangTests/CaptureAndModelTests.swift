@@ -1368,6 +1368,7 @@ final class CaptureLogTests: XCTestCase {
         XCTAssertEqual(standing.progress, 0.25, accuracy: 1e-9)
         let lower = standing.hint(tracking: .normal, camera: cam(0, height: 1.5, radius: 1.0))
         XCTAssertTrue(lower.contains("폰을 낮춰") && lower.contains("좌석 높이") && lower.contains("0°/360°"), lower)
+        XCTAssertTrue(lower.contains("위에서 48°로") && lower.contains("30° 아래로"), "몇 도로 내려다보는지 알려 준다 (12.07): \(lower)")
         XCTAssertEqual(orbit(0, 359, height: 1.5, radius: 1.5).arcDeg, 0, "서서 1.5 m 면 가운데를 36° 에서 내려다본다")
         XCTAssertEqual(orbit(0, 359, height: 1.5, radius: 2.0).arcDeg, 360, "서서 2 m 떨어지면 29° — 옆모습으로 친다")
 
@@ -1378,6 +1379,17 @@ final class CaptureLogTests: XCTestCase {
         XCTAssertTrue(quarterHint.contains("화면 가운데") && quarterHint.contains("/360°"), quarterHint)
         XCTAssertTrue(quarter.hint(tracking: .normal, camera: cam(45, height: 1.6, radius: 0.9)).contains("폰을 낮춰"),
                       "반 바퀴도 못 돌았는데 폰을 들면 다시 낮추라고")
+        XCTAssertTrue(quarter.hint(tracking: .normal, camera: cam(45, height: 1.6, radius: 0.9)).contains("한 걸음 물러나"),
+                      "1 m 안에서 내려다보면 물러나도 된다고")
+
+        // 한 번 옆모습으로 센 사진은 계속 센다 : 28° 에서 한 바퀴 돈 뒤 의자 다리 쪽을 내려다본 사진이 쌓여 어림한 가운데가
+        // 15 cm 내려가면 그 사진들은 32° 가 되지만, 둘레가 360° 에서 0° 로 줄지 않는다
+        var settled = orbit(0, 359, height: 1.2)
+        XCTAssertEqual(settled.arcDeg, 360)
+        for k in 0..<120 { settled.add(camera: cam(Float(k) * 3, SIMD3(1, -0.6, -2), height: 1.6, radius: 0.6)) }
+        XCTAssertLessThan(settled.center?.y ?? 1, 0.3, "가운데가 내려가 처음 사진들은 이제 30° 를 넘는다")
+        XCTAssertEqual(settled.arcDeg, 360)
+        XCTAssertEqual(settled.sideShots, 61)
 
         let half = orbit(0, 180)                                // 벽에 붙은 책상: 앞쪽 반 바퀴 (0~180°)
         XCTAssertLessThan(simd_distance(half.center ?? .zero, c), 0.05)
@@ -1495,6 +1507,29 @@ final class CaptureLogTests: XCTestCase {
         XCTAssertTrue(warning.contains("좌석 높이") && warning.contains("모양이 틀어져요"), warning)
     }
 
+    /// 깊이 있는 사진과 없는 사진이 섞이면 서버가 zip 을 거절한다  → 끝낼 때 맞춘다
+    func testFrameConsistencyKeepsDepthAllOrNothing() {
+        let ids = Array(0..<259)
+        let noDepth: Set<Int> = [100, 101, 209]
+        let plan = FrameConsistency.plan(ids: ids, image: { _ in true }, depth: { !noDepth.contains($0) },
+                                         confidence: { !noDepth.contains($0) })
+        XCTAssertFalse(plan.stripDepth)
+        XCTAssertEqual(plan.keep.count, 256)
+        XCTAssertTrue(noDepth.isDisjoint(with: plan.keep), "깊이 없는 사진은 뺀다")
+
+        let all = FrameConsistency.plan(ids: ids, image: { _ in true }, depth: { _ in true }, confidence: { _ in true })
+        XCTAssertEqual(all, .init(keep: ids, stripDepth: false), "모두 깊이가 있으면 그대로")
+        let none = FrameConsistency.plan(ids: ids, image: { _ in true }, depth: { _ in false }, confidence: { _ in false })
+        XCTAssertEqual(none, .init(keep: ids, stripDepth: false), "LiDAR 없는 기기: 깊이 없이 그대로")
+
+        let rare = FrameConsistency.plan(ids: Array(0..<10), image: { _ in true }, depth: { $0 < 3 }, confidence: { $0 < 3 })
+        XCTAssertEqual(rare, .init(keep: Array(0..<10), stripDepth: true), "깊이가 드물면 사진은 두고 깊이를 뺀다")
+
+        let partial = FrameConsistency.plan(ids: Array(0..<10), image: { $0 != 4 }, depth: { _ in true }, confidence: { $0 != 7 })
+        XCTAssertEqual(partial.keep, [0, 1, 2, 3, 5, 6, 8, 9], "사진 파일이 없거나 신뢰도만 빠진 사진도 뺀다")
+        XCTAssertFalse(partial.stripDepth)
+    }
+
     /// 가구 촬영 ZIP 은 서버가 사진 300장까지만 받는다  → 더 찍었으면 고르게 300장, 구간마다 덜 흔들린 사진을 남기고 번호를 다시 매긴다
     func testFurnitureFramesThinnedToServerLimit() throws {
         func pose(_ i: Int, blur: Double, tracking: String) -> PoseRecord {
@@ -1561,7 +1596,7 @@ final class CaptureLogTests: XCTestCase {
         for word in ["선 자세", "천천히 걸", "한 바퀴", "좁은 곳", "쪼그려", "책상 밑", "사람", "불"] { XCTAssertTrue(text.contains(word), word) }
         XCTAssertEqual(PreScanChecklist.items(for: .furniture).count, 3)
         let furniture = PreScanChecklist.items(for: .furniture).map(\.text).joined(separator: " ")
-        for word in ["1~2 m", "좌석 높이", "한 바퀴", "내려다보", "물건", "옮기지", "사람이 돌기", "가리지"] {
+        for word in ["1~2 m", "좌석 높이", "한 바퀴", "내려다보", "물건", "옮기지", "만지지", "사람이 돌기", "바퀴 달린", "가리지"] {
             XCTAssertTrue(furniture.contains(word), word)
         }
         XCTAssertEqual(FurnitureCaptureLimits.items.count, 3)

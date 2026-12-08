@@ -811,6 +811,7 @@ struct ObjectOrbitTracker {
         var sideMaxElevationDeg: Double = 30 // 옆모습: 가구 가운데를 이보다 낮은 높이 각도에서 본 사진만 둘레로 센다 (0° = 옆에서 수평, 90° = 바로 위).
                                              // 의자 좌석 높이에서 1~2 m 떨어지면 0~15°, 서서 2 m 떨어지면 29°, 서서 1 m 면 48°
         var sparseGapDeg: Double = 25        // 한 바퀴를 채웠어도 이웃한 사진이 이보다 벌어진 곳이 있으면 '한 바퀴 더 돌면 좋다' 고 덧붙인다
+        var stickyAfterFrames = 20           // 사진이 이만큼 모인 뒤에는 한 번 옆모습으로 센 사진을 계속 센다
     }
 
     /// 가구를 바라본 사진들이 가구 둘레를 얼마나 덮었는지
@@ -831,6 +832,7 @@ struct ObjectOrbitTracker {
     private(set) var positions: [SIMD3<Float>] = []
     private var forwards: [SIMD3<Float>] = []        // positions 와 같은 순서 (단위 벡터)
     private(set) var center: SIMD3<Float>?
+    private var counted: [Int: Double] = [:]          // 한 번 옆모습으로 센 사진 (번호 → 방향, stickyAfterFrames 부터)
 
     /// 저장한 프레임의 카메라 자세. 바라보는 선(위치 p, 방향 d)에 가장 가까운 점 = 가구 가운데
     mutating func add(camera T: simd_float4x4) {
@@ -847,6 +849,10 @@ struct ObjectOrbitTracker {
         if positions.count >= config.warmupFrames, abs(A.determinant) > 1e-9 {
             center = SIMD3<Float>(A.inverse * b)
         }
+        // 51° → 31° 로, 다른 촬영에서는 211° → 141° 로 줄었다. 사진이 모인 뒤에는 한 번 센 사진을 계속 센다
+        if positions.count >= config.stickyAfterFrames {
+            for (i, a) in sideAngles() where counted[i] == nil { counted[i] = a }
+        }
     }
 
     /// 가구 가운데를 바라본 높이 각도 (도): 0 = 옆에서 수평으로, 90 = 바로 위에서 (음수 = 아래에서 올려다봄)
@@ -860,8 +866,13 @@ struct ObjectOrbitTracker {
     /// 어림한 가운데가 5 cm 만 움직여도 칸이 다시 나뉘어 진행 각도가 135° → 75° → 285° → 195° 로 오르내렸고, 흔들려서 빠진 사진 때문에
     /// 15° 칸 하나만 비어도 끊겼다. 바라보는 방향은 가운데가 바뀌어도 그대로라 한번 찍은 방향은 계속 남는다
     private func viewAngles() -> [Double] {
-        guard let c = center else { return [] }
-        var out: [Double] = []
+        Array(sideAngles().merging(counted) { now, _ in now }.values)
+    }
+
+    /// 지금 어림한 가운데로 본 옆모습 사진 (번호 → 방향)
+    private func sideAngles() -> [Int: Double] {
+        guard let c = center else { return [:] }
+        var out: [Int: Double] = [:]
         out.reserveCapacity(positions.count)
         for i in positions.indices {
             let p = positions[i], f = forwards[i]
@@ -871,7 +882,7 @@ struct ObjectOrbitTracker {
             guard simd_length(v) >= config.minCenterDistM else { continue }                       // 제자리에서 돌기
             let along = simd_dot(v, f)
             guard along > 0, simd_length(v - f * along) <= config.maxAimMissM else { continue }   // 가구 쪽을 보고 있지 않음
-            out.append(Double(atan2(-f.z, -f.x)) * 180 / .pi)
+            out[i] = Double(atan2(-f.z, -f.x)) * 180 / .pi
         }
         return out
     }
@@ -957,8 +968,14 @@ struct ObjectOrbitTracker {
         if arc < config.wallArcDeg {
             // 높이 든 채로 돌면 사진이 둘레로 세지지 않는다 (위에서 내려다본 사진). 반 바퀴를 넘긴 뒤에는 벽에 붙은 가구라
             // 내려다보라고 할 수도 있어서 여기서만 낮추라고 한다
-            if Self.elevationDeg(camera.columns.3.xyz, c) > config.sideMaxElevationDeg {
-                return "폰을 낮춰 가구 옆모습을 비춰 주세요. 의자는 좌석 높이쯤이에요 (\(turned))"
+            let e = Self.elevationDeg(camera.columns.3.xyz, c)
+            if e > config.sideMaxElevationDeg {
+                // 몇 도로 내려다보는지, 가까우면 물러나도 된다는 것도 알려 준다
+                let p = camera.columns.3.xyz
+                let near = simd_length(SIMD2<Float>(p.x - c.x, p.z - c.z)) < 1
+                return (near ? "한 걸음 물러나거나 폰을 낮춰 주세요" : "폰을 낮춰 가구 옆모습을 비춰 주세요")
+                    + " (의자는 좌석 높이쯤). 지금 위에서 \(Int(e.rounded()))°로 보고 있어요. "
+                    + "\(Int(config.sideMaxElevationDeg))° 아래로 보면 둘레로 세요 (\(turned))"
             }
             return "가구를 화면 가운데에 두고 둘레를 옆으로 천천히 돌아 주세요 (\(turned))"
         }

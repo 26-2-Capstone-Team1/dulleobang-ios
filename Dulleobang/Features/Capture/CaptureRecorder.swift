@@ -78,6 +78,28 @@ enum FrameThinning {
     }
 }
 
+/// 서버는 LiDAR 깊이가 모든 사진에 있거나 하나도 없는 촬영만 받는다. 섞이면 zip 을 INVALID_DEPTH_REFERENCE 로 거절한다
+/// . 촬영 중에는 깊이가 잠깐 빠진 프레임을 저장하지 않고
+/// (CaptureRecorder.tick), 끝낼 때 파일을 보고 한 번 더 맞춘다. 사진 파일이 없는 프레임(쓰기 실패)도 뺀다. ARKit 없이 테스트 가능
+enum FrameConsistency {
+    struct Plan: Equatable {
+        var keep: [Int]                  // 남길 사진의 원래 번호 (ids 순서)
+        var stripDepth: Bool             // 깊이, 신뢰도 파일을 모두 뺀다 (깊이 있는 사진이 절반이 안 될 때)
+    }
+
+    /// ids = poses 의 사진 번호. image, depth, confidence = 그 번호의 파일이 있는지
+    static func plan(ids: [Int], image: (Int) -> Bool, depth: (Int) -> Bool, confidence: (Int) -> Bool) -> Plan {
+        let shot = ids.filter(image)
+        let withDepth = shot.filter(depth)
+        guard !withDepth.isEmpty else { return Plan(keep: shot, stripDepth: false) }        // 깊이 없는 촬영 (LiDAR 없는 기기)
+        let anyConfidence = shot.contains(where: confidence)
+        let complete = withDepth.filter { !anyConfidence || confidence($0) }
+        if complete.count == shot.count { return Plan(keep: shot, stripDepth: false) }
+        if complete.count * 2 >= shot.count { return Plan(keep: complete, stripDepth: false) }  // 대부분 깊이가 있다 → 없는 사진을 뺀다
+        return Plan(keep: shot, stripDepth: true)                                               // 깊이가 드물다 → 깊이를 모두 뺀다
+    }
+}
+
 /// depth.json: 깊이 파일 설명 + 프레임별 요약 (전체 깊이 값은 depth/*.png 원본에 있다)
 struct DepthSummaryFile: Codable {
     var captureId: String
@@ -162,6 +184,8 @@ struct CaptureLog: Codable, Equatable {
     var depthSources: [String: Int] = [:]    // 저장한 프레임의 깊이 출처별 장 수 (sceneDepth · smoothedSceneDepth)
     var torch = TorchLog()                   // 손전등 (어두우면 앱이 켬 · 화면 버튼으로 켜고 끔)
     var exposure = ExposureLog()             // 셔터 상한을 걸었는지 · 실제로 쓰인 가장 긴 셔터
+    var dropped: Int? = nil                  // 끝낼 때 뺀 사진 수: 깊이, 신뢰도, 사진 파일이 빠진 것
+    var depthStripped: Bool? = nil           // 깊이 있는 사진이 절반이 안 돼 깊이 파일을 모두 뺐으면 true
 
     struct ExposureLog: Codable, Equatable {
         var capEnabled = false
@@ -188,6 +212,7 @@ struct CaptureLog: Codable, Equatable {
         var blurry = 0                       // 예상 흔들림이 meta.json sampling.maxBlurPx 이상
         var blurryUnder2x: Int? = nil        // 그중 한도의 2배 미만으로 흔들린 것 = 셔터가 절반이었으면 저장됐을 사진
         var busy = 0                         // 앞 프레임을 아직 쓰는 중 (쓰기 대기 3장)
+        var noDepth: Int? = nil              // LiDAR 깊이가 오던 중인데 이 프레임만 깊이가 없음
     }
     struct TrackingEvent: Codable, Equatable {
         var startTs: Double
@@ -454,6 +479,7 @@ final class CaptureRecorder {
     private var torchAutoAt: Double?                                  // 어두워서 켠 시각 (안내 문구를 잠깐 보여 주려고)
     private var mapForward = SIMD2<Float>(0, -1)                      // 미니맵 위쪽 = 바라보는 방향 (바로 아래 · 위를 볼 때는 직전 방향 유지)
     private var capturedFrames: Int?                                  // 가구: 솎기 전 장 수 (서버 한도보다 많이 찍어 솎았을 때만, meta.json sampling)
+    private var lastDepthTs: Double?                                  // 마지막으로 깊이가 온 프레임의 시각 (깊이가 잠깐 빠진 프레임은 저장하지 않는다)
 
     private(set) var isRecording = false
     private(set) var isPaused = false                             // 일시정지 (사진 저장만 멈춤, pause() / resume())
@@ -609,6 +635,7 @@ final class CaptureRecorder {
         if !ceilingShares.isEmpty {
             for i in poses.indices { poses[i].ceilingShare = ceilingShares[poses[i].frameId].map { ($0 * 1000).rounded() / 1000 } }
         }
+        try makeFramesConsistent()         // 깊이가 빠진 사진, 쓰다 실패한 사진을 뺀다
         try thinFurnitureFrames()          // 가구: 서버 한도보다 많이 찍었으면 고르게 솎는다 (아래 poses · meta · depth.json 은 솎은 뒤 기준)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -663,10 +690,45 @@ final class CaptureRecorder {
         let picked = FrameThinning.pick(all, limit: limit)
         let map = try FrameThinning.renumber(in: dir, keep: picked.map { all[$0].frameId }, all: all.map(\.frameId))
         capturedFrames = all.count
-        poses = picked.map { i in
-            var p = all[i]
-            p.frameId = map[p.frameId] ?? p.frameId
-            return p
+        applyRenumber(map)
+    }
+
+    /// 깊이가 섞인 촬영, 쓰다 실패한 사진을 정리한다 (FrameConsistency). 뺀 사진 수는 capture_log.json 의 dropped 에 적는다
+    private func makeFramesConsistent() throws {
+        let fm = FileManager.default
+        func has(_ folder: String, _ ext: String, _ id: Int) -> Bool {
+            fm.fileExists(atPath: FrameThinning.url(dir, (folder: folder, ext: ext), id).path)
+        }
+        let ids = poses.map(\.frameId)
+        let plan = FrameConsistency.plan(ids: ids, image: { has("frames", "jpg", $0) }, depth: { has("depth", "png", $0) },
+                                         confidence: { has("confidence", "png", $0) })
+        if plan.stripDepth {
+            for id in ids {
+                for f in FrameThinning.files where f.folder != "frames" { try? fm.removeItem(at: FrameThinning.url(dir, f, id)) }
+            }
+            captureLog.depthStripped = true
+        }
+        if plan.stripDepth || !plan.keep.contains(where: { has("depth", "png", $0) }) {   // 깊이 파일이 하나도 안 남으면 기록도 깊이 없음으로
+            for i in poses.indices {
+                poses[i].depth = false
+                poses[i].depthSource = nil
+            }
+            depthSummaries = []
+            depthSize = nil
+        }
+        guard plan.keep.count < ids.count else { return }
+        let map = try FrameThinning.renumber(in: dir, keep: plan.keep, all: ids)
+        captureLog.dropped = ids.count - plan.keep.count
+        applyRenumber(map)
+    }
+
+    /// 솎기, 사진 빼기 뒤: poses 와 depth.json 요약을 새 번호로 바꾼다 (map 에 없는 사진은 뺀다)
+    private func applyRenumber(_ map: [Int: Int]) {
+        poses = poses.compactMap { p in
+            guard let new = map[p.frameId] else { return nil }
+            var q = p
+            q.frameId = new
+            return q
         }
         depthSummaries = depthSummaries.compactMap { old in
             guard let new = map[old.frameId] else { return nil }
@@ -723,6 +785,7 @@ final class CaptureRecorder {
         let cam = frame.camera
         let tracking = TrackingState(cam.trackingState)
         let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth     // RoomPlan 설정에서는 smoothed 만 올 수 있음
+        if depthData != nil { lastDepthTs = frame.timestamp }
         let K = cam.intrinsics                                        // column-major: [fx 0 0][0 fy 0][cx cy 1]
         let exposure: Double? = cam.exposureDuration > 0 ? cam.exposureDuration : nil
         if frame.timestamp > (coach.lastSampleTime ?? -.infinity) {   // 같은 프레임을 두 번 재지 않는다 (앱이 잠깐 멈췄을 때)
@@ -778,6 +841,12 @@ final class CaptureRecorder {
             return
         }
         if due { coach.noteSaveAttempt(time: frame.timestamp, blurry: false) }
+        // 깊이가 오던 중에 이 프레임만 깊이가 없으면 저장하지 않는다 (다음 폴링 0.1초 뒤에는 보통 다시 온다). 깊이 있는 사진과 없는 사진이
+        // 섞이면 서버가 zip 을 거절한다 . 1초 넘게 안 오면 깊이 없이 저장하고 끝낼 때 맞춘다 (FrameConsistency)
+        if depthData == nil, let last = lastDepthTs, frame.timestamp - last < 1 {
+            if due { captureLog.skippedPolls.noDepth = (captureLog.skippedPolls.noDepth ?? 0) + 1 }
+            return
+        }
         guard sampler.shouldKeep(cam.transform, time: frame.timestamp, tracking: tracking, force: wantsShot) else { return }
 
         let id = poses.count
