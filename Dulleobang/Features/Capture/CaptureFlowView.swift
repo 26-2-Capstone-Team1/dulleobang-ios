@@ -920,9 +920,10 @@ struct PreScanChecklist: View {
                     Item(icon: "figure.stand", text: "쪼그려 앉거나 책상 밑은 찍지 않아도 돼요. 다른 사람은 화면 밖으로 비켜 달라고 해 주세요"),
                     Item(icon: "lightbulb.fill", text: "가능하면 불을 켜 주세요")]
         case .furniture:
-            // 가구 위 물건 · 촬영 중 가구 이동은 실패 원인
+            // 가구 위 물건 · 촬영 중 가구 이동은 실패 원인.
+            // 바퀴 달린 회전 의자는 스치기만 해도 돈다
             return [Item(icon: "figure.walk", text: "1~2 m 떨어져 옆에서(의자는 좌석 높이쯤) 천천히 한 바퀴 돈 다음, 위에서 내려다보며 찍어요"),
-                    Item(icon: "shippingbox", text: "가구 위 물건은 치우고 찍는 동안 가구를 옮기지 않아요. 사람이 돌기만 해요"),
+                    Item(icon: "shippingbox", text: "가구 위 물건은 치우고, 찍는 동안 가구를 옮기지도 만지지도 않아요. 사람이 돌기만 해요. 바퀴 달린 의자는 스치기만 해도 돌아가요"),
                     Item(icon: "lightbulb.fill", text: "다른 가구가 가리지 않는 넓은 곳에서 찍고, 가능하면 불을 켜 주세요")]
         }
     }
