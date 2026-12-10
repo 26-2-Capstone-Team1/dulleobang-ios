@@ -537,6 +537,7 @@ final class CaptureFlowModel: ObservableObject {
                 phase = .uploading(0)
                 let acc = try await FurnitureAPI.uploadCapture(id, zip: zip, progress: progress)
                 FurnitureCaptureJobs.remember(acc.jobId, for: id)
+                JobNotifier.shared.watch(jobId: acc.jobId, furnitureId: id)
                 CapturePackager.cleanup(dir); zipDir = nil
                 try await waitJob(acc.jobId)
             }
@@ -654,6 +655,7 @@ final class CaptureFlowModel: ObservableObject {
                 case .furniture(let id):
                     acc = try await FurnitureAPI.uploadCapture(id, zip: zip, progress: progress)
                     FurnitureCaptureJobs.remember(acc.jobId, for: id)
+                    JobNotifier.shared.watch(jobId: acc.jobId, furnitureId: id)
                 case .deferred: return          // 업로드는 매물 등록 화면이 한다
                 }
                 CapturePackager.cleanup(dir); zipDir = nil

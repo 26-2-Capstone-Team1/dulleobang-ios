@@ -96,6 +96,7 @@ struct FurnitureListView: View {
         .overlay { if loading && items.isEmpty { ProgressView() } }
         .refreshable { await load() }
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .furnitureJobFinished)) { _ in Task { await load() } }
         .sheet(isPresented: $showWebImport) {
             WebFurnitureImportView(onAdded: { Task { await load() } },
                                    onMakeFromPhoto: { image, name, kind in
@@ -647,6 +648,7 @@ struct PhotoFurnitureImportView: View {
             let p = Sam3DPending(jobId: job.jobId, name: cleanName, category: category, dims: dims,
                                  thumbnail: Self.thumbnail(image, bounds), createdAt: Date())
             Sam3DPendingStore.add(p)
+            JobNotifier.shared.watch(jobId: p.jobId, name: cleanName, fromPhoto: true)   // 다 만들어지면 알림
             dismiss()
             onStarted(p)
         } catch {
