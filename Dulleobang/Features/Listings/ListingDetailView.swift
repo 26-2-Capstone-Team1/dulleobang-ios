@@ -1144,8 +1144,6 @@ struct ListingPhotoEditor: View {
     @State private var progress: Double?
     @State private var error: String?
 
-    private var maxCount: Int { AppConfig.shared.maxListingPhotos }
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -1156,7 +1154,7 @@ struct ListingPhotoEditor: View {
                             ForEach(photos) { tile($0) }
                         }
                     }
-                    PhotosPicker(selection: $pickerItems, maxSelectionCount: maxCount, selectionBehavior: .ordered, matching: .images) {
+                    PhotosPicker(selection: $pickerItems, maxSelectionCount: nil, selectionBehavior: .ordered, matching: .images) {
                         Label("앨범에서 사진 더하기", systemImage: "photo.on.rectangle")
                     }
                     .buttonStyle(.dbSecondary)
@@ -1202,7 +1200,7 @@ struct ListingPhotoEditor: View {
     private func tile(_ p: PickedPhoto) -> some View {
         let order = selected.firstIndex(of: p.id)
         return Button {
-            if let order { selected.remove(at: order) } else if selected.count < maxCount { selected.append(p.id) }
+            if let order { selected.remove(at: order) } else { selected.append(p.id) }
         } label: {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
@@ -1256,7 +1254,7 @@ struct ListingPhotoEditor: View {
             guard let processed else { continue }
             let p = PickedPhoto(name: String(format: "photo_%02d.jpg", photos.count + 1), data: processed.0, thumb: processed.1)
             photos.append(p)
-            if selected.count < maxCount { selected.append(p.id) }
+            selected.append(p.id)
         }
         pickerItems = []
     }

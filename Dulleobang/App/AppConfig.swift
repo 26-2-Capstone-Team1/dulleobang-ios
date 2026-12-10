@@ -41,7 +41,6 @@ final class AppConfig {
     let maxPoints = 2_000_000
 
     // 매물 사진
-    let maxListingPhotos = 30
     let photoMaxPixel: CGFloat = 2048
 
     /// 3D 뷰어 라이브러리 출처. vendor/ 에 로컬 복사본이 있으면 index.html 이 그것을 우선 사용한다.

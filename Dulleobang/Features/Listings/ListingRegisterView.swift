@@ -37,6 +37,7 @@ struct ListingRegisterView: View {
     @State private var selectedOrder: [UUID] = []
     @State private var loadingPhotos = false
     @State private var photosFromCapture = false     // 사진을 고르지 않아 공간 촬영 사진에서 고른 방 사진을 넣어 둠
+    @State private var captureCoverIds: Set<UUID> = []   // 그 사진들 (촬영본을 지우면 이것만 뺀다. 앨범에서 더한 사진은 남긴다)
 
     // 제출 상태
     @State private var createdId: String?
@@ -189,6 +190,7 @@ struct ListingRegisterView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationBarBackButtonHidden(isSubmitting)          // 업로드 중 뒤로 가면 끝난 뒤 엉뚱한 화면이 바뀌므로 막는다
         .onChange(of: pickerItems) { _, items in
+            guard !items.isEmpty else { return }            // 더한 뒤 고른 목록을 비울 때
             Task { await loadPhotos(items) }
         }
         .onChange(of: address) { _, _ in stepHint = nil }
@@ -348,10 +350,12 @@ struct ListingRegisterView: View {
     private var mediaStep: some View {
         VStack(alignment: .leading, spacing: DB.Space.xxl) {
             VStack(alignment: .leading, spacing: DB.Space.m) { capturePanel }
+            // 고른 사진(상세 사진 선택)을 먼저, 사진을 새로 고르는 칸은 그 아래
+            if !photos.isEmpty { photoGrid }
             VStack(alignment: .leading, spacing: DB.Space.s) {
                 HStack(alignment: .firstTextBaseline, spacing: DB.Space.xs) {
                     Text("사진").font(.title3.weight(.bold)).foregroundStyle(DB.ink)
-                    Text("선택, 최대 \(AppConfig.shared.maxListingPhotos)장").font(.caption).foregroundStyle(DB.sub)
+                    Text("선택").font(.caption).foregroundStyle(DB.sub)
                 }
                 imagePanel
             }
@@ -557,9 +561,10 @@ struct ListingRegisterView: View {
         if let c = captured { CapturePackager.cleanup(c.captureDir) }
         captured = nil
         captureUploaded = false
-        if photosFromCapture {                                     // 지운 촬영본에서 고른 사진도 뺀다
-            photos = []
-            selectedOrder = []
+        if photosFromCapture {                                     // 지운 촬영본에서 고른 사진도 뺀다 (앨범에서 더한 사진은 그대로)
+            photos.removeAll { captureCoverIds.contains($0.id) }
+            selectedOrder.removeAll { captureCoverIds.contains($0) }
+            captureCoverIds = []
             photosFromCapture = false
             photosUploaded = false
         }
@@ -576,6 +581,7 @@ struct ListingRegisterView: View {
         photos = picked
         selectedOrder = picked.map(\.id)
         photosFromCapture = true
+        captureCoverIds = Set(picked.map(\.id))
         photosUploaded = false
     }
 
@@ -585,14 +591,14 @@ struct ListingRegisterView: View {
         VStack(alignment: .leading, spacing: DB.Space.xs) {
             tip("방 전체가 보이는 사진을 먼저 골라 주세요. 고른 순서대로 상세 화면에 보여요.")
             if photosFromCapture {
-                tip("공간 촬영 사진 중 방이 잘 보이는 \(photos.count)장을 골라 넣었어요. 다른 사진을 쓰려면 이미지를 다시 고르세요.")
+                tip("공간 촬영 사진 중 방이 잘 보이는 \(captureCoverIds.count)장을 골라 넣었어요. 다른 사진도 쓰려면 이미지를 추가하세요.")
             }
         }
-        PhotosPicker(selection: $pickerItems, maxSelectionCount: AppConfig.shared.maxListingPhotos,
+        PhotosPicker(selection: $pickerItems, maxSelectionCount: nil,
                      selectionBehavior: .ordered, matching: .images) {
-            dashedBox(title: photos.isEmpty ? "이미지 선택하기" : "이미지 다시 고르기",
+            dashedBox(title: photos.isEmpty ? "이미지 선택하기" : "이미지 추가하기",
                       message: photos.isEmpty ? "JPG, PNG, HEIC 형식의 방 사진을 여러 장 선택할 수 있어요."
-                                              : "지금 \(photos.count)장을 불러왔습니다. 최대 \(AppConfig.shared.maxListingPhotos)장",
+                                              : "지금 \(photos.count)장을 불러왔습니다. 더 고르면 뒤에 붙어요.",
                       icon: "photo.on.rectangle")
         }
         .disabled(isSubmitting)
@@ -602,7 +608,6 @@ struct ListingRegisterView: View {
                 Text("사진 불러오는 중…").font(.caption).foregroundStyle(DB.sub)
             }
         }
-        if !photos.isEmpty { photoGrid }
     }
 
     private var photoGrid: some View {
@@ -666,10 +671,13 @@ struct ListingRegisterView: View {
         selectedOrder.compactMap { id in photos.first { $0.id == id } }
     }
 
+    /// 앨범에서 고른 사진을 지금 사진 뒤에 더한다 . 더한 사진은 바로 상세 사진으로 체크되고,
+    /// 고른 목록은 비워 다음에 '이미지 추가하기'를 눌렀을 때 새로 고르게 한다
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
         loadingPhotos = true
         defer { loadingPhotos = false }
         let maxPixel = AppConfig.shared.photoMaxPixel
+        let start = photos.filter { !captureCoverIds.contains($0.id) }.count      // 앨범 사진 번호는 이어서 (photo_06.jpg …)
         var out: [PickedPhoto] = []
         for (i, item) in items.enumerated() {
             guard let raw = try? await item.loadTransferable(type: Data.self) else { continue }
@@ -680,12 +688,12 @@ struct ListingRegisterView: View {
                 return (jpeg, scaled.downscaled(maxPixel: 360))
             }.value
             guard let processed else { continue }
-            out.append(PickedPhoto(name: String(format: "photo_%02d.jpg", i + 1), data: processed.0, thumb: processed.1))
+            out.append(PickedPhoto(name: String(format: "photo_%02d.jpg", start + i + 1), data: processed.0, thumb: processed.1))
         }
-        photos = out
-        selectedOrder = out.map(\.id)
+        photos += out
+        selectedOrder += out.map(\.id)
         photosUploaded = false
-        photosFromCapture = false
+        pickerItems = []
     }
 
     // MARK: - 공통 조각
