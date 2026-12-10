@@ -2099,6 +2099,38 @@ function clampToRoom(p) {
   p.z = Math.min(Math.max(p.z, room.bboxMin.z), room.bboxMax.z);
   return p;
 }
+// 벽에 붙이는 가구(placement.mount WALL)의 자리: wallId 의 벽(없으면 가장 가까운 벽) 실내면에 등을 대고 벽을 따라.
+// 방 구조에 벽이 없으면 방 범위 상자의 네 변. 앱(PlacementRule)과 같은 계산이라 놓은 뒤 앱이 다시 맞춰도 튀지 않는다
+function mountWalls() {
+  const ws = (room?.walls || []).filter((w) => w.from?.length >= 2 && w.to?.length >= 2)
+    .map((w) => ({ id: w.id, ax: w.from[0], az: w.from[1], bx: w.to[0], bz: w.to[1] }))
+    .filter((w) => Math.hypot(w.bx - w.ax, w.bz - w.az) > 1e-6);
+  if (ws.length || !room?.bboxMin || !room?.bboxMax) return ws;
+  const lo = room.bboxMin, hi = room.bboxMax;
+  return [{ id: 'bbox-n', ax: lo.x, az: lo.z, bx: hi.x, bz: lo.z }, { id: 'bbox-e', ax: hi.x, az: lo.z, bx: hi.x, bz: hi.z },
+          { id: 'bbox-s', ax: hi.x, az: hi.z, bx: lo.x, bz: hi.z }, { id: 'bbox-w', ax: lo.x, az: hi.z, bx: lo.x, bz: lo.z }];
+}
+function wallDistance(x, z, w) {
+  const len = Math.hypot(w.bx - w.ax, w.bz - w.az), dx = (w.bx - w.ax) / len, dz = (w.bz - w.az) / len;
+  const t = Math.min(Math.max((x - w.ax) * dx + (z - w.az) * dz, 0), len);
+  return Math.hypot(x - (w.ax + dx * t), z - (w.az + dz * t));
+}
+function wallSnap(x, z, f) {
+  const all = mountWalls();
+  if (!all.length || !room?.bboxMin) return null;
+  let w = f.wallId ? all.find((v) => String(v.id) === String(f.wallId)) : null;
+  if (!w) w = all.reduce((a, b) => (wallDistance(x, z, b) < wallDistance(x, z, a) ? b : a));
+  const len = Math.hypot(w.bx - w.ax, w.bz - w.az), dx = (w.bx - w.ax) / len, dz = (w.bz - w.az) / len;
+  const half = f.dims.width / 2, along = (x - w.ax) * dx + (z - w.az) * dz;
+  const t = len <= f.dims.width ? len / 2 : Math.min(Math.max(along, half), len - half);
+  const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
+  const cx = (room.bboxMin.x + room.bboxMax.x) / 2, cz = (room.bboxMin.z + room.bboxMax.z) / 2;
+  let nx = -dz, nz = dx;
+  if (nx * (cx - mx) + nz * (cz - mz) < 0) { nx = -nx; nz = -nz; }
+  const off = f.dims.depth / 2 + 0.001;
+  return { x: w.ax + dx * t + nx * off, z: w.az + dz * t + nz * off, yaw: Math.atan2(nx, nz) / D2R };
+}
+
 function sendTransform(id, final) {
   const f = furn.get(id);
   if (!f) return;
@@ -2134,7 +2166,13 @@ document.addEventListener('pointermove', (e) => {
   const p = f ? floorHit(e, drag.planeY) : null;
   if (p) {
     clampToRoom(p.add(drag.off));
-    f.root.position.set(snap(p.x, SNAP_POS), f.root.position.y, snap(p.z, SNAP_POS));   // 띄운 높이는 그대로 (높이는 앱의 위 · 아래 버튼)
+    const w = f.mount === 'WALL' ? wallSnap(snap(p.x, SNAP_POS), snap(p.z, SNAP_POS), f) : null;
+    if (w) {                                  // 벽에 붙이는 가구: 벽을 따라서만 (등은 벽, 앞은 방 안쪽. 앱 PlacementRule.snap 과 같은 계산)
+      f.root.position.set(w.x, f.root.position.y, w.z);
+      f.root.rotation.y = w.yaw * D2R;
+    } else {
+      f.root.position.set(snap(p.x, SNAP_POS), f.root.position.y, snap(p.z, SNAP_POS));   // 띄운 높이는 그대로 (높이는 앱의 위 · 아래 버튼)
+    }
     const now = performance.now();
     if (now - lastSent > 50) { lastSent = now; sendTransform(drag.id, false); }
   }
@@ -2228,7 +2266,7 @@ async function addFurniture(f) {
     root.position.set(f.x, (room ? room.floorY : 0) + Math.max(0, f.elevation || 0), f.z);
     root.rotation.y = (f.yaw || 0) * D2R;
     furnGroup.add(root);
-    furn.set(f.id, { root, pad, lines, label: lb, dims: f.dims, shadow, stem });
+    furn.set(f.id, { root, pad, lines, label: lb, dims: f.dims, shadow, stem, mount: f.mount || null, wallId: f.wallId || null });
     placeFloorMarks(furn.get(f.id));
     select(f.id);
     post({ type: 'furnitureLoaded', id: f.id });

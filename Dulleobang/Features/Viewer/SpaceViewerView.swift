@@ -381,12 +381,15 @@ struct SpaceViewerView: View {
                 VStack(alignment: .leading, spacing: DB.Space.xxs) {
                     Text(item.furniture.label).font(.subheadline.weight(.semibold))
                     Text(model.describe(item)).font(.caption).foregroundStyle(item.ok ? DB.success : DB.danger)
-                    Text(Fmt.dims(item.dims) + ", 끌어서 옮기기").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(Fmt.dims(item.dims) + (item.rule.mount == .wall ? ", 벽을 따라 끌어서 옮기기" : ", 끌어서 옮기기"))
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button { model.rotateSelected(by: -15) } label: { Image(systemName: "rotate.left") }
+                    .disabled(!model.canRotateSelected)
                     .accessibilityLabel("왼쪽으로 15° 회전")
                 Button { model.rotateSelected(by: 15) } label: { Image(systemName: "rotate.right") }
+                    .disabled(!model.canRotateSelected)
                     .accessibilityLabel("오른쪽으로 15° 회전")
                 Button(role: .destructive) { model.removeSelected() } label: { Image(systemName: "trash") }
                     .accessibilityLabel("빼기")
@@ -405,7 +408,7 @@ struct SpaceViewerView: View {
                     .disabled(!model.canLowerSelected)
                     .accessibilityLabel("바닥에 내려놓기")
                 Button { model.raiseSelected(by: -SpaceViewerModel.elevationStep) } label: { Image(systemName: "chevron.down") }
-                    .disabled(!model.canLowerSelected)
+                    .disabled(!model.canNudgeDownSelected)
                     .accessibilityLabel("5cm 내리기")
                 Button { model.raiseSelected(by: SpaceViewerModel.elevationStep) } label: { Image(systemName: "chevron.up") }
                     .disabled(!model.canRaiseSelected)

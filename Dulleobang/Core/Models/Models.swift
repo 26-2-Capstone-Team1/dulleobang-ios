@@ -316,6 +316,13 @@ struct SceneObject: Codable, Identifiable {
     var modelUri: String? = nil
     /// 한국어 이름 . 있으면 목록과 3D 라벨에 종류 이름 대신 쓴다
     var labelKo: String? = nil
+    /// AI 의 1차 추천 구분 (PERSONAL | RENTAL_OPTION, AI 레포 docs/space_json.md). 확정이 아니다: 가구 구분 화면에서
+    /// 미분류 가구에 미리 골라 두기만 하고, 중개사가 저장해야 ownershipType 이 된다
+    var suggestedOwnership: String? = nil
+    /// 그렇게 추천한 까닭 (한 줄, 가구 구분 화면에 작은 글씨로)
+    var ownershipReason: String? = nil
+    /// 놓는 방식 (바닥 · 벽 · 천장 · 윗면, 올리기 가능). 내 가구로 가져가면 그 가구의 배치 규칙이 된다
+    var placement: PlacementSpec? = nil
 
     var isPersonal: Bool { ownershipType == "PERSONAL" }
     var isRentalOption: Bool { ownershipType == "RENTAL_OPTION" }
@@ -365,7 +372,10 @@ extension SceneObject {
         self.init(objectId: id, category: text(c.string("category", "kind")) ?? "other", position: position,
                   rotation: c.value(Rotation.self, "rotation") ?? Rotation(yaw: 0), dimensions: dimensions,
                   ownershipType: c.string("ownershipType"), removable: c.value(Bool.self, "removable"),
-                  modelUri: text(c.string("modelUri", "modelUrl")), labelKo: text(c.string("labelKo", "label_ko", "nameKo")))
+                  modelUri: text(c.string("modelUri", "modelUrl")), labelKo: text(c.string("labelKo", "label_ko", "nameKo")),
+                  suggestedOwnership: text(c.string("suggestedOwnership", "suggestedOwnershipType", "aiOwnership")),
+                  ownershipReason: text(c.string("ownershipReason", "suggestedOwnershipReason", "suggestionReason")),
+                  placement: PlacementSpec.read(c))
     }
 }
 
@@ -547,6 +557,8 @@ struct Furniture: Codable, Identifiable, Hashable {
     var collisionMeshUri: String?
     var thumbnailUri: String?
     var activeJobId: String? = nil     // 진행 중인 AI 작업 (가구 촬영 처리). 대기열에 오래 머물면 앱에서 취소할 수 있다
+    /// 놓는 방식 (바닥 · 벽 · 천장 · 윗면, 올리기 가능). 없으면 지금 배치 동작 그대로
+    var placement: PlacementSpec? = nil
     /// 서버마다 완료를 COMPLETED · READY 로 다르게 준다 (명세 v1 은 READY)
     var isReady: Bool { modelUri != nil && dimensions != nil && (status == nil || status == "COMPLETED" || status == "READY") }
     var label: String { name ?? category ?? furnitureId }
@@ -592,6 +604,7 @@ extension Furniture {
         thumbnailUri = c.string("thumbnailUri", "thumbnailUrl") ?? c.value(AssetRef.self, "thumbnail")?.url
             ?? c.value([AssetRef].self, "photos")?.first?.url
         activeJobId = c.id("activeJobId", "currentJobId")
+        placement = PlacementSpec.read(c) ?? model?.placement
     }
 
     /// 가구 종류를 앱 종류 하나로: 서버 열거(BED · WARDROBE · SHELF · TABLE …, 대문자)와 앱 값(bed · closet · storage …) 모두
@@ -677,6 +690,7 @@ struct FurnitureModelInfo: Decodable, Hashable {
     var boundingBox: BoundingBox?
     var modelVersion: Int?
     var directUri: String?             // AssetRef 대신 주소 문자열(modelUri)로 오는 경우
+    var placement: PlacementSpec?      // 모델에 붙어 오는 놓는 방식 (가구 쪽에 없을 때)
 
     var modelUri: String? { modelAsset?.uri ?? directUri }
 
@@ -688,6 +702,7 @@ struct FurnitureModelInfo: Decodable, Hashable {
         boundingBox = c.value(BoundingBox.self, "boundingBox")
         modelVersion = c.int("modelVersion", "version")
         directUri = c.string("modelUri", "modelUrl")
+        placement = PlacementSpec.read(c)
     }
 }
 
@@ -706,6 +721,8 @@ struct CatalogItem: Decodable, Identifiable, Hashable {
     var thumbnailUri: String? = nil    // thumbnail(AssetRef).url
     var sourceUrl: String? = nil       // 상품 페이지
     var model: FurnitureModelInfo? = nil
+    /// 놓는 방식 (내 가구로 넣으면 서버가 그 가구에 붙여 준다)
+    var placement: PlacementSpec? = nil
 
     /// 앱 종류 (bed · sofa · desk · chair · closet · storage · other)
     var kind: String { Furniture.kind(category) }
@@ -733,6 +750,7 @@ extension CatalogItem {
         thumbnailUri = c.value(AssetRef.self, "thumbnail")?.url ?? c.string("thumbnailUri", "thumbnailUrl", "imageUrl")
         sourceUrl = c.string("sourceUrl", "productUrl")
         self.model = model
+        placement = PlacementSpec.read(c) ?? model?.placement
     }
 }
 

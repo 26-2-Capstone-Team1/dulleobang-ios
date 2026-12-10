@@ -786,3 +786,105 @@ final class ViewerAssetContractTests: XCTestCase {
         XCTAssertTrue(MirrorPlane.list(from: Data("not json".utf8)).isEmpty)
     }
 }
+
+/// 가구 구분의 AI 1차 추천 (suggestedOwnership · ownershipReason)과 놓는 방식(placement) 읽기, 추천 미리 선택과 확정 저장 구분
+final class OwnershipSuggestionTests: XCTestCase {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+    private func obj(_ id: String, _ category: String, owner: String? = nil, suggest: String? = nil,
+                     removable: Bool? = nil) -> SceneObject {
+        SceneObject(objectId: id, category: category, position: Vec3(x: 0, y: 0.5, z: 0), rotation: Rotation(yaw: 0),
+                    dimensions: Dimensions(width: 1, height: 1, depth: 1), ownershipType: owner, removable: removable,
+                    suggestedOwnership: suggest, ownershipReason: suggest == nil ? nil : "까닭")
+    }
+
+    func testDecodesSuggestionAndNestedPlacement() throws {
+        let o = try decode(SceneObject.self, #"""
+        {"objectId": 3, "category": "storage", "position": {"x": 0, "y": 1, "z": 0}, "dimensions": {"width": 0.6, "height": 0.2, "depth": 0.25},
+         "ownershipType": "UNKNOWN", "suggestedOwnership": "RENTAL_OPTION", "ownershipReason": "벽에 고정된 선반",
+         "placement": {"mount": "WALL", "wallId": 12, "canStack": false}}
+        """#)
+        XCTAssertEqual(o.suggestedOwnership, "RENTAL_OPTION")
+        XCTAssertEqual(o.ownershipReason, "벽에 고정된 선반")
+        XCTAssertEqual(o.placement?.mountType, .wall)
+        XCTAssertEqual(o.placement?.wallId, "12")
+        XCTAssertEqual(o.placement?.canStack, false)
+        XCTAssertTrue(o.isUnclassified)                     // 추천은 확정이 아니다
+        XCTAssertFalse(o.canRemove)
+    }
+
+    func testDecodesFlatPlacementFieldsAndOldDataWithout() throws {
+        let flat = try decode(SceneObject.self, #"""
+        {"objectId": "a", "category": "lamp", "position": {"x": 0, "y": 2, "z": 0}, "dimensions": {"width": 0.4, "height": 0.1, "depth": 0.4},
+         "mount": "CEILING", "canStack": false}
+        """#)
+        XCTAssertEqual(flat.placement?.mountType, .ceiling)
+        let old = try decode(SceneObject.self, #"""
+        {"objectId": "b", "category": "bed", "position": {"x": 0, "y": 0.4, "z": 0}, "dimensions": {"width": 1, "height": 0.8, "depth": 2}}
+        """#)
+        XCTAssertNil(old.placement)
+        XCTAssertNil(old.suggestedOwnership)
+    }
+
+    func testFurnitureAndCatalogCarryPlacement() throws {
+        let f = try decode(Furniture.self, #"""
+        {"furnitureId": 9, "name": "벽 선반", "modelUri": "x.glb", "dimensions": {"width": 0.6, "height": 0.2, "depth": 0.25},
+         "placement": {"mount": "WALL", "canStack": false}}
+        """#)
+        XCTAssertEqual(f.placement?.mountType, .wall)
+        let c = try decode(CatalogItem.self, #"""
+        {"catalogId": "c1", "name": "스탠드", "model": {"modelUri": "m.glb", "placement": {"mount": "SURFACE", "canStack": true}}}
+        """#)
+        XCTAssertEqual(c.placement?.mountType, .surface)
+        XCTAssertEqual(c.placement?.canStack, true)
+        let plain = try decode(Furniture.self, #"{"furnitureId": 1, "modelUri": "x.glb"}"#)
+        XCTAssertNil(plain.placement)
+    }
+
+    func testSuggestionPrefillsOnlyUnclassifiedNonFixtures() {
+        let src = [obj("chair", "chair", suggest: "PERSONAL"),
+                   obj("fridge", "refrigerator", owner: "PERSONAL", suggest: "RENTAL_OPTION"),     // 이미 정한 것은 그대로
+                   obj("sink", "sink", suggest: "RENTAL_OPTION"),                                   // 고정 설비는 고르지 않는다
+                   obj("bed", "bed", owner: "UNKNOWN", suggest: "personal"),                        // 소문자도 추천으로
+                   obj("box", "storage", suggest: "UNKNOWN")]                                       // 쓸 수 없는 추천
+        let draft = OwnershipDraft.initial(src)
+        let byId = Dictionary(uniqueKeysWithValues: draft.map { ($0.objectId, $0) })
+        XCTAssertEqual(byId["chair"]?.ownershipType, "PERSONAL")
+        XCTAssertEqual(byId["fridge"]?.ownershipType, "PERSONAL")
+        XCTAssertNil(byId["sink"]?.ownershipType)
+        XCTAssertEqual(byId["bed"]?.ownershipType, "PERSONAL")
+        XCTAssertNil(byId["box"]?.ownershipType)
+        XCTAssertEqual(draft.last?.objectId, "sink")                                                 // 고정 설비는 맨 아래
+    }
+
+    func testPrefillIsNotConfirmedUntilSaved() {
+        let src = [obj("chair", "chair", suggest: "PERSONAL"), obj("desk", "table", owner: "PERSONAL", suggest: "PERSONAL")]
+        let saved = OwnershipDraft.saved(src)
+        let draft = OwnershipDraft.initial(src)
+        // 화면에서는 골라 둔 상태지만 서버(원래 가구)는 미분류 그대로: 가구 빼기에서 아직 뺄 수 없다
+        XCTAssertTrue(OwnershipDraft.isPrefilled(draft[0], saved: saved))
+        XCTAssertFalse(OwnershipDraft.isPrefilled(draft[1], saved: saved))      // 이미 확정된 것
+        XCTAssertTrue(src[0].isUnclassified)
+        XCTAssertFalse(src[0].canRemove)
+        // 저장할 때 비로소 추천 값이 확정 값으로 나간다
+        let patch = OwnershipDraft.patch(draft)
+        XCTAssertEqual(patch.first { $0.objectId == "chair" }?.ownershipType, "PERSONAL")
+        XCTAssertEqual(patch.first { $0.objectId == "desk" }?.ownershipType, "PERSONAL")
+    }
+
+    func testApplyAllSuggestions() {
+        var draft = OwnershipDraft.initial([obj("chair", "chair", owner: "RENTAL_OPTION", suggest: "PERSONAL"),
+                                            obj("fridge", "refrigerator", suggest: "RENTAL_OPTION"),
+                                            obj("toilet", "toilet", suggest: "RENTAL_OPTION"),
+                                            obj("lamp", "other")])
+        XCTAssertTrue(OwnershipDraft.hasPendingSuggestion(draft))                // 의자는 추천과 다르게 정해져 있다
+        let changed = OwnershipDraft.applyAll(&draft)
+        XCTAssertEqual(changed, ["chair"])                                       // 냉장고는 이미 추천으로 골라져 있다
+        XCTAssertEqual(draft.first { $0.objectId == "chair" }?.ownershipType, "PERSONAL")
+        XCTAssertNil(draft.first { $0.objectId == "toilet" }?.ownershipType)     // 고정 설비는 그대로
+        XCTAssertNil(draft.first { $0.objectId == "lamp" }?.ownershipType)       // 추천 없음
+        XCTAssertFalse(OwnershipDraft.hasPendingSuggestion(draft))
+        XCTAssertEqual(OwnershipDraft.patch(draft).first { $0.objectId == "lamp" }?.ownershipType, "UNKNOWN")
+    }
+}

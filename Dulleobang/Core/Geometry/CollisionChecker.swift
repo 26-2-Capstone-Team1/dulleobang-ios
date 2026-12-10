@@ -267,3 +267,217 @@ enum CollisionChecker {
         return parts.joined(separator: ", ")
     }
 }
+
+// MARK: - 놓는 방식
+
+/// 가구를 놓는 방식 (AI 레포 docs/space_json.md 의 placement.mount)
+enum MountType: String, Codable, Equatable {
+    case floor = "FLOOR", wall = "WALL", ceiling = "CEILING", surface = "SURFACE"
+}
+
+/// AI 가 정한 놓는 방식. 공간 응답 objects[] · 내 가구 · 카탈로그 가구에 올 수 있고, 모두 없어도 된다 (옛 데이터는 지금 동작 그대로)
+struct PlacementSpec: Codable, Hashable {
+    var mount: String? = nil            // FLOOR | WALL | CEILING | SURFACE
+    var wallId: String? = nil           // WALL 일 때 붙일 벽 (roomGeometry.walls[].id)
+    var canStack: Bool? = nil           // 다른 가구 윗면에 올릴 수 있는가
+
+    var mountType: MountType? {
+        guard let m = mount?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() else { return nil }
+        return MountType(rawValue: m)
+    }
+    var isEmpty: Bool { mountType == nil && wallId == nil && canStack == nil }
+
+    /// placement{…} 안의 값과 가구에 바로 붙은 mount · wallId · canStack 을 모두 받는다 (placement 안의 것이 먼저). 다 없으면 nil
+    static func read(_ c: LooseContainer) -> PlacementSpec? {
+        var s = c.value(PlacementSpec.self, "placement") ?? PlacementSpec()
+        if s.mount == nil { s.mount = c.string("mount", "mountType") }
+        if s.wallId == nil { s.wallId = c.id("wallId") }
+        if s.canStack == nil { s.canStack = c.value(Bool.self, "canStack") }
+        return s.isEmpty ? nil : s
+    }
+}
+
+extension PlacementSpec {
+    init(from decoder: Decoder) throws {
+        let c = try LooseContainer(decoder)
+        mount = c.string("mount", "mountType", "type")
+        wallId = c.id("wallId", "wall")
+        canStack = c.value(Bool.self, "canStack")
+    }
+}
+
+/// 놓는 방식에 따른 이동 제약 (순수 Swift, 테스트 가능).
+///  - FLOOR: 바닥에서만 (위 · 아래 버튼 없음). canStack 이 true 일 때만 다른 가구 위에 올리기
+///  - WALL: 벽(wallId, 없으면 가장 가까운 벽)에 등을 붙이고 벽을 따라 좌우로 끌고, 위 · 아래 버튼으로 높이. 돌리기 없음
+///  - CEILING: 천장에 붙여 (밑면 = 천장 − 높이) 끌어서만. 높이 · 올리기 없음
+///  - SURFACE: 다른 가구 윗면에 올리기 허용 (지금의 얹기)
+///  - 없음(옛 데이터): 지금 동작 그대로 (canStack false 만 오면 올리기만 끈다)
+struct PlacementRule: Equatable {
+    let mount: MountType?
+    let wallId: String?
+    let canStack: Bool?
+
+    init(_ spec: PlacementSpec?) {
+        mount = spec?.mountType
+        wallId = spec?.wallId
+        canStack = spec?.canStack
+    }
+
+    /// 벽에서 실내 쪽으로 띄우는 틈 (벽 판정의 부동소수점 오차 흡수)
+    static let wallGap = 0.001
+    /// 벽에 처음 놓을 때 가구 가운데 높이 (바닥에서, m)
+    static let wallCenterHeight = 1.5
+
+    /// 다른 가구 윗면에 올리기 (얹기 버튼 · 위 · 아래 버튼으로 윗면에 내려앉기)
+    var allowsStacking: Bool {
+        switch mount {
+        case .wall?, .ceiling?: return false
+        case .surface?: return true
+        case .floor?: return canStack == true
+        case nil: return canStack ?? true
+        }
+    }
+    /// 위 · 아래 버튼으로 높이를 손으로 바꾸기
+    var allowsManualHeight: Bool { mount == nil || mount == .surface || mount == .wall }
+    /// 돌리기 버튼 (벽에 붙인 가구는 벽을 향한 그대로)
+    var allowsRotation: Bool { mount != .wall }
+    /// 놓으면 아래 윗면 · 바닥으로 떨어지는가 (벽 · 천장에 붙인 것은 그 자리)
+    var fallsWithGravity: Bool { mount != .wall && mount != .ceiling }
+    /// 바닥에 내려놓기 버튼
+    var allowsDropToFloor: Bool { mount != .ceiling }
+
+    struct Spot: Equatable {
+        var x: Double, z: Double, yaw: Double
+        var elevation: Double               // 바닥에서 밑면까지 (m)
+    }
+
+    /// 벽 하나 (실내면 선분)
+    struct WallLine: Equatable {
+        let id: String
+        let ax: Double, az: Double, bx: Double, bz: Double
+        var length: Double { hypot(bx - ax, bz - az) }
+    }
+
+    /// 붙일 수 있는 벽들: 방 구조의 벽, 없으면 방 범위 상자의 네 변
+    static func walls(of room: Room) -> [WallLine] {
+        let ws = room.walls.filter { $0.from.count >= 2 && $0.to.count >= 2 }
+            .map { WallLine(id: $0.id, ax: $0.from[0], az: $0.from[1], bx: $0.to[0], bz: $0.to[1]) }
+            .filter { $0.length > 1e-6 }
+        if !ws.isEmpty { return ws }
+        let lo = room.bboxMin, hi = room.bboxMax
+        return [WallLine(id: "bbox-n", ax: lo.x, az: lo.z, bx: hi.x, bz: lo.z),
+                WallLine(id: "bbox-e", ax: hi.x, az: lo.z, bx: hi.x, bz: hi.z),
+                WallLine(id: "bbox-s", ax: hi.x, az: hi.z, bx: lo.x, bz: hi.z),
+                WallLine(id: "bbox-w", ax: lo.x, az: hi.z, bx: lo.x, bz: lo.z)]
+    }
+
+    /// (x, z) 에서 벽 선분까지의 거리
+    static func distance(_ x: Double, _ z: Double, to w: WallLine) -> Double {
+        let len = w.length
+        let dx = (w.bx - w.ax) / len, dz = (w.bz - w.az) / len
+        let t = min(max((x - w.ax) * dx + (z - w.az) * dz, 0), len)
+        return hypot(x - (w.ax + dx * t), z - (w.az + dz * t))
+    }
+
+    /// 붙일 벽: wallId 의 벽이 있으면 그것, 없으면 (x, z) 에서 가장 가까운 벽
+    func wall(near x: Double, _ z: Double, room: Room) -> WallLine? {
+        let all = Self.walls(of: room)
+        if let id = wallId, let w = all.first(where: { $0.id == id }) { return w }
+        return all.min { Self.distance(x, z, to: $0) < Self.distance(x, z, to: $1) }
+    }
+
+    /// 가구를 벽에 붙인 자리: 벽 위로 내린 점에서 실내 쪽으로 깊이의 반만큼, 가로는 벽을 따라, 앞(+z)은 방 안쪽.
+    /// 벽 양끝을 넘지 않게 (벽보다 넓으면 벽 가운데)
+    static func snap(x: Double, z: Double, dims: Dimensions, to w: WallLine, room: Room) -> (x: Double, z: Double, yaw: Double) {
+        let len = w.length
+        let dx = (w.bx - w.ax) / len, dz = (w.bz - w.az) / len
+        let half = dims.width / 2
+        let along = (x - w.ax) * dx + (z - w.az) * dz
+        let t = len <= dims.width ? len / 2 : min(max(along, half), len - half)
+        // 실내 쪽 법선: 벽 가운데에서 방 가운데를 향하는 쪽 (CollisionChecker 의 벽 바깥쪽과 반대)
+        let mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2
+        let cx = (room.bboxMin.x + room.bboxMax.x) / 2, cz = (room.bboxMin.z + room.bboxMax.z) / 2
+        var nx = -dz, nz = dx
+        if nx * (cx - mx) + nz * (cz - mz) < 0 { nx = -nx; nz = -nz }
+        let off = dims.depth / 2 + wallGap
+        // 뷰어의 yaw: 가구 앞(로컬 +z)이 (sin yaw, cos yaw) 로 간다 → 앞을 실내 쪽 법선으로
+        let yaw = atan2(nx, nz) * 180 / .pi
+        return (w.ax + dx * t + nx * off, w.az + dz * t + nz * off, yaw)
+    }
+
+    /// 벽 · 천장 높이에서 밑면이 갈 수 있는 가장 높은 곳 (천장 − 가구 높이)
+    static func maxElevation(_ dims: Dimensions, room: Room) -> Double {
+        max(0, room.ceilingY - room.floorY - dims.height)
+    }
+
+    /// 끌거나 돌리거나 높이를 바꾼 자리를 놓는 방식에 맞춘다. 옛 데이터(mount 없음)는 그대로
+    func constrain(_ s: Spot, dims: Dimensions, room: Room) -> Spot {
+        var out = s
+        switch mount {
+        case .wall?:
+            guard let w = wall(near: s.x, s.z, room: room) else { return s }
+            let p = Self.snap(x: s.x, z: s.z, dims: dims, to: w, room: room)
+            out.x = p.x
+            out.z = p.z
+            out.yaw = p.yaw
+            out.elevation = min(max(0, s.elevation), Self.maxElevation(dims, room: room))
+        case .ceiling?:
+            out.elevation = Self.maxElevation(dims, room: room)
+        case .floor?:
+            if !allowsStacking { out.elevation = 0 }        // 바닥에서만 (올리기를 허용한 것은 얹힌 높이 그대로)
+        case .surface?, nil:
+            break
+        }
+        return out
+    }
+
+    /// 처음 놓을 자리. 벽: 붙일 벽(들)을 따라 10 cm 씩 비어 있는 곳, 천장: 천장 높이에서 격자로 빈 곳.
+    /// 바닥 · 윗면 · 옛 데이터는 nil (부르는 쪽이 지금처럼 CollisionChecker.autoFit)
+    func initialSpot(_ dims: Dimensions, room: Room,
+                     others: [(id: String, rect: Rect2D)] = [],
+                     othersY: [String: ClosedRange<Double>] = [:], step: Double = 0.10) -> Spot? {
+        let top = Self.maxElevation(dims, room: room)
+        func free(_ s: Spot) -> Bool {
+            let lo = room.floorY + s.elevation
+            let r = Rect2D.furniture(x: s.x, z: s.z, yaw: s.yaw, dims: dims)
+            return CollisionChecker.check(r, topY: lo + dims.height, room: room, others: others,
+                                          yRange: lo...(lo + dims.height), othersY: othersY).isEmpty
+        }
+        switch mount {
+        case .wall?:
+            let e = min(max(0, Self.wallCenterHeight - dims.height / 2), top)
+            var ws = Self.walls(of: room)
+            if let id = wallId, let k = ws.firstIndex(where: { $0.id == id }) { ws = [ws[k]] }
+            for w in ws {
+                let len = w.length
+                let dx = (w.bx - w.ax) / len, dz = (w.bz - w.az) / len
+                var t = min(dims.width / 2, len / 2)
+                while t <= max(len - dims.width / 2, len / 2) + 1e-9 {
+                    let p = Self.snap(x: w.ax + dx * t, z: w.az + dz * t, dims: dims, to: w, room: room)
+                    let s = Spot(x: p.x, z: p.z, yaw: p.yaw, elevation: e)
+                    if free(s) { return s }
+                    t += step
+                }
+            }
+            return nil
+        case .ceiling?:
+            for yaw in [0.0, 90.0] {
+                let hx = yaw == 0 ? dims.width / 2 : dims.depth / 2
+                let hz = yaw == 0 ? dims.depth / 2 : dims.width / 2
+                var x = room.bboxMin.x + hx + CollisionChecker.wallThickness
+                while x <= room.bboxMax.x - hx - CollisionChecker.wallThickness {
+                    var z = room.bboxMin.z + hz + CollisionChecker.wallThickness
+                    while z <= room.bboxMax.z - hz - CollisionChecker.wallThickness {
+                        let s = Spot(x: x, z: z, yaw: yaw, elevation: top)
+                        if free(s) { return s }
+                        z += step
+                    }
+                    x += step
+                }
+            }
+            return nil
+        case .floor?, .surface?, nil:
+            return nil
+        }
+    }
+}

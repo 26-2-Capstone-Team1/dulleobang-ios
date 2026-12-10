@@ -316,3 +316,171 @@ final class CollisionCheckerTests: XCTestCase {
                                                 .obb(bedTop.position, yaw: 0, dims: bedTop.dimensions)), 0)
     }
 }
+
+/// 놓는 방식(AI placement.mount · canStack)에 따른 이동 제약 . 3.0 × 4.0 m 방, 층고 2.4 m, 벽 w1(z = -2) · w2(x = 1.5) · w3(z = 2) · w4(x = -1.5)
+final class PlacementRuleTests: XCTestCase {
+    private let room: Room = {
+        let g = RoomGeometry(
+            floorHeight: 0, ceilingHeight: 2.4,
+            walls: [
+                Wall(id: "w1", from: [-1.5, -2], to: [1.5, -2], height: 2.4),
+                Wall(id: "w2", from: [1.5, -2], to: [1.5, 2], height: 2.4),
+                Wall(id: "w3", from: [1.5, 2], to: [-1.5, 2], height: 2.4),
+                Wall(id: "w4", from: [-1.5, 2], to: [-1.5, -2], height: 2.4),
+            ],
+            doors: [], windows: [],
+            boundingBox: BoundingBox(min: Vec3(x: -1.5, y: 0, z: -2), max: Vec3(x: 1.5, y: 2.4, z: 2)))
+        return Room(geometry: g, dimensions: nil, objects: [])
+    }()
+    private let shelf = Dimensions(width: 0.6, height: 0.2, depth: 0.25)
+    private let lamp = Dimensions(width: 0.45, height: 0.12, depth: 0.45)
+
+    private func rule(_ mount: String?, wallId: String? = nil, canStack: Bool? = nil) -> PlacementRule {
+        PlacementRule(PlacementSpec(mount: mount, wallId: wallId, canStack: canStack))
+    }
+    private func spot(_ x: Double, _ z: Double, yaw: Double = 0, e: Double = 0) -> PlacementRule.Spot {
+        .init(x: x, z: z, yaw: yaw, elevation: e)
+    }
+
+    // MARK: 옛 데이터 (필드 없음)
+
+    func testLegacyWithoutPlacementKeepsCurrentBehavior() {
+        let r = PlacementRule(nil)
+        XCTAssertNil(r.mount)
+        XCTAssertTrue(r.allowsStacking)
+        XCTAssertTrue(r.allowsManualHeight)
+        XCTAssertTrue(r.allowsRotation)
+        XCTAssertTrue(r.fallsWithGravity)
+        let s = spot(0.3, 0.4, yaw: 30, e: 0.8)
+        XCTAssertEqual(r.constrain(s, dims: shelf, room: room), s)
+        XCTAssertNil(r.initialSpot(shelf, room: room))            // 부르는 쪽이 지금처럼 autoFit
+    }
+
+    func testUnknownMountIsTreatedAsLegacy() {
+        XCTAssertNil(rule("HANGING").mount)
+        XCTAssertEqual(rule("wall").mount, .wall)                  // 대소문자 상관없이
+    }
+
+    // MARK: FLOOR
+
+    func testFloorMovesOnFloorOnly() {
+        let r = rule("FLOOR")
+        XCTAssertFalse(r.allowsManualHeight)
+        XCTAssertFalse(r.allowsStacking)
+        XCTAssertTrue(r.allowsRotation)
+        let s = r.constrain(spot(0.2, -0.3, yaw: 45, e: 0.7), dims: shelf, room: room)
+        XCTAssertEqual(s.elevation, 0)
+        XCTAssertEqual(s.x, 0.2)
+        XCTAssertEqual(s.z, -0.3)
+        XCTAssertEqual(s.yaw, 45)
+    }
+
+    func testFloorWithCanStackKeepsStackedHeight() {
+        let r = rule("FLOOR", canStack: true)
+        XCTAssertTrue(r.allowsStacking)
+        XCTAssertEqual(r.constrain(spot(0, 0, e: 0.75), dims: shelf, room: room).elevation, 0.75)
+    }
+
+    // MARK: WALL
+
+    func testWallSnapsToNamedWallFacingRoom() {
+        let r = rule("WALL", wallId: "w1")
+        let s = r.constrain(spot(0.3, 0.5, e: 1.0), dims: shelf, room: room)
+        XCTAssertEqual(s.x, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(s.z, -2 + 0.125 + PlacementRule.wallGap, accuracy: 1e-9)   // 등을 벽 실내면에
+        XCTAssertEqual(s.yaw, 0, accuracy: 1e-9)                                     // 앞(+z)은 방 안쪽
+        XCTAssertEqual(s.elevation, 1.0)                                             // 위아래는 버튼으로 (그대로)
+    }
+
+    func testWallSlidesAlongWallButNotPastItsEnds() {
+        let r = rule("WALL", wallId: "w1")
+        let s = r.constrain(spot(5, 1.7, e: 1.0), dims: shelf, room: room)
+        XCTAssertEqual(s.x, 1.5 - 0.3, accuracy: 1e-9)                               // 벽 끝을 넘지 않는다
+        XCTAssertEqual(s.z, -2 + 0.125 + PlacementRule.wallGap, accuracy: 1e-9)      // 벽에서 떨어지지 않는다
+    }
+
+    func testWallWithoutIdUsesNearestWall() {
+        let r = rule("WALL")
+        let s = r.constrain(spot(1.3, 0.2, e: 1.0), dims: shelf, room: room)
+        XCTAssertEqual(s.x, 1.5 - 0.125 - PlacementRule.wallGap, accuracy: 1e-9)     // 가장 가까운 w2
+        XCTAssertEqual(s.z, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(s.yaw, -90, accuracy: 1e-9)                                   // 앞이 -x (방 안쪽)
+    }
+
+    func testWallUnknownWallIdFallsBackToNearest() {
+        let s = rule("WALL", wallId: "nope").constrain(spot(-1.4, 0, e: 1), dims: shelf, room: room)
+        XCTAssertEqual(s.x, -1.5 + 0.125 + PlacementRule.wallGap, accuracy: 1e-9)    // w4
+    }
+
+    func testWallHeightStaysBetweenFloorAndCeiling() {
+        let r = rule("WALL", wallId: "w1")
+        XCTAssertEqual(r.constrain(spot(0, 0, e: 5), dims: shelf, room: room).elevation, 2.4 - 0.2, accuracy: 1e-9)
+        XCTAssertEqual(r.constrain(spot(0, 0, e: -1), dims: shelf, room: room).elevation, 0)
+        XCTAssertTrue(r.allowsManualHeight)
+        XCTAssertFalse(r.allowsRotation)
+        XCTAssertFalse(r.allowsStacking)
+        XCTAssertFalse(r.fallsWithGravity)
+    }
+
+    func testWallSnapDoesNotCollideWithWall() {
+        let s = rule("WALL", wallId: "w2").constrain(spot(0, 1.9, e: 1.2), dims: shelf, room: room)
+        let c = CollisionChecker.check(.furniture(x: s.x, z: s.z, yaw: s.yaw, dims: shelf), topY: 1.4, room: room,
+                                       yRange: 1.2...1.4)
+        XCTAssertTrue(c.isEmpty, "\(c)")
+    }
+
+    func testWallInitialSpotIsOnRequestedWallAtEyeHeight() throws {
+        let s = try XCTUnwrap(rule("WALL", wallId: "w3").initialSpot(shelf, room: room))
+        XCTAssertEqual(s.z, 2 - 0.125 - PlacementRule.wallGap, accuracy: 1e-9)
+        XCTAssertEqual(s.elevation, PlacementRule.wallCenterHeight - 0.1, accuracy: 1e-9)
+        XCTAssertEqual(abs(s.yaw), 180, accuracy: 1e-9)                              // 앞이 -z (방 안쪽)
+    }
+
+    func testWallWithoutWallsUsesRoomBox() {
+        var r = room
+        r.walls = []
+        let s = rule("WALL").constrain(spot(0, -1.9, e: 1), dims: shelf, room: r)
+        XCTAssertEqual(s.z, -2 + 0.125 + PlacementRule.wallGap, accuracy: 1e-9)
+    }
+
+    // MARK: CEILING
+
+    func testCeilingSticksToCeilingAndMovesFreely() {
+        let r = rule("CEILING")
+        let s = r.constrain(spot(0.4, -0.6, yaw: 30, e: 0), dims: lamp, room: room)
+        XCTAssertEqual(s.elevation, 2.4 - 0.12, accuracy: 1e-9)
+        XCTAssertEqual(s.x, 0.4)
+        XCTAssertEqual(s.z, -0.6)
+        XCTAssertFalse(r.allowsManualHeight)
+        XCTAssertFalse(r.allowsStacking)
+        XCTAssertFalse(r.allowsDropToFloor)
+        XCTAssertFalse(r.fallsWithGravity)
+    }
+
+    func testCeilingInitialSpotIsAtCeiling() throws {
+        let s = try XCTUnwrap(rule("CEILING").initialSpot(lamp, room: room))
+        XCTAssertEqual(s.elevation, 2.4 - 0.12, accuracy: 1e-9)
+    }
+
+    // MARK: SURFACE · canStack → 올리기 버튼
+
+    func testStackingPermission() {
+        XCTAssertTrue(rule("SURFACE").allowsStacking)
+        XCTAssertTrue(rule(nil, canStack: true).allowsStacking)
+        XCTAssertFalse(rule(nil, canStack: false).allowsStacking)                   // canStack false 인 큰 가구
+        XCTAssertFalse(rule("FLOOR", canStack: false).allowsStacking)
+        XCTAssertFalse(rule("WALL", canStack: true).allowsStacking)
+        XCTAssertFalse(rule("CEILING", canStack: true).allowsStacking)
+    }
+
+    func testStackButtonFollowsCanStack() {
+        let desk = [0.75]
+        XCTAssertTrue(SpaceViewerModel.stackButtonEnabled(rule: PlacementRule(nil), levels: desk, elevation: 0))     // 옛 데이터
+        XCTAssertTrue(SpaceViewerModel.stackButtonEnabled(rule: rule("SURFACE"), levels: desk, elevation: 0))
+        XCTAssertTrue(SpaceViewerModel.stackButtonEnabled(rule: rule("FLOOR", canStack: true), levels: desk, elevation: 0))
+        XCTAssertFalse(SpaceViewerModel.stackButtonEnabled(rule: rule(nil, canStack: false), levels: desk, elevation: 0))
+        XCTAssertFalse(SpaceViewerModel.stackButtonEnabled(rule: rule("FLOOR"), levels: desk, elevation: 0))
+        XCTAssertFalse(SpaceViewerModel.stackButtonEnabled(rule: rule("SURFACE"), levels: [], elevation: 0))        // 얹을 곳 없음
+        XCTAssertFalse(SpaceViewerModel.stackButtonEnabled(rule: rule("SURFACE"), levels: desk, elevation: 0.75))   // 이미 거기
+    }
+}

@@ -5,6 +5,77 @@ import SwiftUI
 //  - 가구 빼 보기: 매물을 보는 사람(임차인 · 중개사)이 개인 가구를 하나씩 켜고 꺼서 3D 에서 빼 본다 → FurnitureRemovalView
 //  입주 상태는 매물에 붙지 않고 만든 사람만 볼 수 있다. 다른 사람이 만든 입주 상태는 보이지 않는다.
 
+/// 가구 구분의 AI 1차 추천 다루기 (순수, 테스트 가능).
+/// 추천(suggestedOwnership)은 화면에서 미분류 가구에 미리 골라 두기만 한다. 서버의 구분(ownershipType)은 중개사가 '구분 저장'을
+/// 눌러 PATCH 할 때만 바뀌므로, 저장하지 않고 닫으면 가구 빼기 등은 예전 구분 그대로다
+enum OwnershipDraft {
+    static let personal = "PERSONAL", rentalOption = "RENTAL_OPTION"
+
+    /// 쓸 수 있는 AI 추천 (PERSONAL · RENTAL_OPTION 만. UNKNOWN · 빈 값 · 모르는 값은 추천 없음)
+    static func suggestion(_ o: SceneObject) -> String? {
+        guard let s = o.suggestedOwnership?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+              s == personal || s == rentalOption else { return nil }
+        return s
+    }
+
+    /// 화면에 보이는 짧은 이름
+    static func label(_ type: String?) -> String {
+        switch type {
+        case personal?: return "개인 가구"
+        case rentalOption?: return "임대 옵션"
+        default: return "미분류"
+        }
+    }
+
+    /// 화면을 열 때의 선택: 서버가 UNKNOWN 으로 주든 null 로 주든 미분류는 nil 로 다루고, 미분류인 가구(고정 설비 제외)는
+    /// AI 추천이 있으면 그 값을 미리 골라 둔다. 고를 수 없는 고정 설비는 목록 맨 아래로 (나머지는 원래 순서 그대로)
+    static func initial(_ objects: [SceneObject]) -> [SceneObject] {
+        let all = objects.map { o -> SceneObject in
+            var o = o
+            if o.isUnclassified { o.ownershipType = nil }
+            if o.ownershipType == nil, !o.isFixture, let s = suggestion(o) { o.ownershipType = s }
+            return o
+        }
+        return all.filter { !$0.isFixture } + all.filter(\.isFixture)
+    }
+
+    /// 서버에 저장된 구분 (미분류 = nil)
+    static func saved(_ objects: [SceneObject]) -> [String: String?] {
+        Dictionary(objects.map { ($0.objectId, $0.isUnclassified ? nil : $0.ownershipType) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// 저장된 구분은 미분류인데 지금 AI 추천 값이 골라져 있는가 (화면에 '미리 골라 둠, 저장해야 확정')
+    static func isPrefilled(_ draft: SceneObject, saved: [String: String?]) -> Bool {
+        guard let s = suggestion(draft), draft.ownershipType == s else { return false }
+        return (saved[draft.objectId] ?? nil) == nil
+    }
+
+    /// '추천대로 정하기': 고정 설비가 아니고 추천이 있는 가구를 모두 추천 값으로 (고른 것과 다르면 바꾼다). 바뀐 가구 id 들
+    @discardableResult
+    static func applyAll(_ objects: inout [SceneObject]) -> [String] {
+        var changed: [String] = []
+        for k in objects.indices where !objects[k].isFixture {
+            guard let s = suggestion(objects[k]), objects[k].ownershipType != s else { continue }
+            objects[k].ownershipType = s
+            changed.append(objects[k].objectId)
+        }
+        return changed
+    }
+
+    /// 추천을 따를 가구가 남아 있는가 ('추천대로 정하기' 버튼을 켠다)
+    static func hasPendingSuggestion(_ objects: [SceneObject]) -> Bool {
+        objects.contains { o in
+            guard !o.isFixture, let s = suggestion(o) else { return false }
+            return o.ownershipType != s
+        }
+    }
+
+    /// '구분 저장' 때 보낼 값 (미분류는 UNKNOWN). 이때 비로소 추천이 확정된다
+    static func patch(_ objects: [SceneObject]) -> [ObjectOwnershipPatch.Item] {
+        objects.map { .init(objectId: $0.objectId, ownershipType: $0.ownershipType ?? "UNKNOWN") }
+    }
+}
+
 /// 중개사(매물 등록자): 가구 구분만 한다.  PATCH /listings/{id}/objects {objects:[{objectId, ownershipType}]}
 struct ObjectOwnershipView: View {
     let listingId: String
@@ -16,6 +87,8 @@ struct ObjectOwnershipView: View {
     @ObservedObject var shots: ObjectShots              // 가구마다 방 안에서 비춘 그림
 
     @State private var objects: [SceneObject]
+    /// 서버에 저장된 구분 (연 시점). AI 추천으로 미리 고른 것과 확정된 것을 나눠 보여 준다
+    private let saved: [String: String?]
     /// 개인 가구로 정한 가구를 내 가구에도 넣기 (내가 쓰는 가구를 촬영한 경우. 인증 중개사의 매물이면 처음엔 끔)
     @State private var addToMine: Bool
     @State private var saving = false
@@ -35,14 +108,9 @@ struct ObjectOwnershipView: View {
         self.onPreview = onPreview
         self.onSaved = onSaved
         self.onStale = onStale
-        // 서버가 미분류를 "UNKNOWN" 으로 주든 null 로 주든 화면에서는 nil(미분류)로 다룬다.
-        // 고를 수 없는 고정 설비는 목록 맨 아래로 (나머지는 3D 라벨 번호 순서 그대로)
-        let all = objects.map { o in
-            var o = o
-            if o.isUnclassified { o.ownershipType = nil }
-            return o
-        }
-        _objects = State(initialValue: all.filter { !$0.isFixture } + all.filter(\.isFixture))
+        // 미분류는 nil 로, 미분류 가구는 AI 추천을 미리 골라 둔다 (확정은 저장할 때). 고정 설비는 목록 맨 아래로
+        saved = OwnershipDraft.saved(objects)
+        _objects = State(initialValue: OwnershipDraft.initial(objects))
     }
 
     /// 고정 설비는 구분을 못 바꾸므로 미분류로 세지 않는다
@@ -62,6 +130,7 @@ struct ObjectOwnershipView: View {
                                 }
                                 Spacer(minLength: 0)
                             }
+                            suggestionLine(obj)
                             if obj.isFixture {
                                 // 서버가 뺄 수 없다고 정한 가구(고정 설비): 무엇으로 정해도 남으므로 고르지 못하게 고정한다
                                 Label("고정 설비라 입주할 때도 그대로 남아요", systemImage: "lock.fill")
@@ -82,9 +151,24 @@ struct ObjectOwnershipView: View {
                         .padding(.vertical, DB.Space.xs)
                     }
                 } header: {
-                    Text("인식된 가구 \(objects.count)개")
+                    HStack {
+                        Text("인식된 가구 \(objects.count)개")
+                        Spacer()
+                        if objects.contains(where: { OwnershipDraft.suggestion($0) != nil && !$0.isFixture }) {
+                            Button {
+                                for id in OwnershipDraft.applyAll(&objects) {
+                                    onPreview(id, objects.first { $0.objectId == id }?.ownershipType)
+                                }
+                            } label: {
+                                Label("추천대로 정하기", systemImage: "sparkles")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .textCase(nil)
+                            .disabled(saving || !OwnershipDraft.hasPendingSuggestion(objects))
+                        }
+                    }
                 } footer: {
-                    Text("개인 가구로 정한 가구는 매물을 보는 사람이 ‘가구 빼 보기’에서 빼 볼 수 있습니다. 임대 옵션과 미분류 가구는 입주할 때도 그대로 남는 것으로 보여요. 고정 설비(서버가 뺄 수 없다고 정한 가구)는 구분을 바꿀 수 없습니다.")
+                    Text("AI 추천은 미분류 가구에 미리 골라 둔 것이고, ‘구분 저장’을 눌러야 확정됩니다. 개인 가구로 정한 가구는 매물을 보는 사람이 ‘가구 빼 보기’에서 빼 볼 수 있습니다. 임대 옵션과 미분류 가구는 입주할 때도 그대로 남는 것으로 보여요. 고정 설비(서버가 뺄 수 없다고 정한 가구)는 구분을 바꿀 수 없습니다.")
                 }
 
                 Section {
@@ -115,6 +199,40 @@ struct ObjectOwnershipView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
             .errorAlert($error)
             .sheet(item: $zoom) { z in ObjectShotZoomView(zoom: z) }
+            .onAppear {
+                // AI 추천으로 미리 골라 둔 가구도 3D 색으로 보여 준다 (저장하지 않고 닫으면 restoreOwnershipColors 가 되돌린다)
+                for o in objects where OwnershipDraft.isPrefilled(o, saved: saved) { onPreview(o.objectId, o.ownershipType) }
+            }
+        }
+    }
+
+    /// AI 추천 한 줄 ("AI 추천: 임대 옵션") + 미리 골라 둔 표시 + 추천 까닭 (작은 글씨)
+    @ViewBuilder
+    private func suggestionLine(_ obj: SceneObject) -> some View {
+        let s = OwnershipDraft.suggestion(obj)
+        let reason = obj.ownershipReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s != nil || !(reason ?? "").isEmpty {
+            VStack(alignment: .leading, spacing: DB.Space.xxs) {
+                if let s {
+                    HStack(spacing: DB.Space.xs) {
+                        Label("AI 추천: \(OwnershipDraft.label(s))", systemImage: "sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DB.accent)
+                        if OwnershipDraft.isPrefilled(obj, saved: saved) {
+                            Text("미리 골라 둠, 저장해야 확정")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let reason, !reason.isEmpty {
+                    Text(reason)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -142,9 +260,7 @@ struct ObjectOwnershipView: View {
         saving = true
         defer { saving = false }
         do {
-            try await ListingAPI.patchObjects(listingId, objects.map {
-                .init(objectId: $0.objectId, ownershipType: $0.ownershipType ?? "UNKNOWN")
-            }, objectsVersion: objectsVersion)
+            try await ListingAPI.patchObjects(listingId, OwnershipDraft.patch(objects), objectsVersion: objectsVersion)
             onSaved(await addPersonalToMine())
             dismiss()
         } catch let e as APIError where e.status == 412 {
